@@ -102,6 +102,20 @@ enum ExpenseCategory {
   Lain
 }
 
+enum AttendanceStatus {
+  Hadir
+  Terlambat
+  Izin
+  Sakit
+  Alpa
+}
+
+enum AttendanceLocationStatus {
+  Di_Area
+  Luar_Area
+  GPS_Tidak_Aktif
+}
+
 // ============================================================================
 // 1. ACCESS MANAGEMENT & RBAC
 // ============================================================================
@@ -168,6 +182,8 @@ model User {
   purchase_orders     PurchaseOrder[]
   payments_verified   InvoicePayment[]
   expenses_recorded   Expense[]
+  attendances         Attendance[]     @relation("AttendanceEmployee")
+  attendances_marked  Attendance[]     @relation("AttendanceRecorder")
 
   @@index([role_id])
   @@index([status])
@@ -497,4 +513,52 @@ model DocumentSequence {
   updated_at  DateTime @updatedAt
 
   @@map("document_sequences")
+}
+
+// ============================================================================
+// 7. ABSENSI PEGAWAI & PKL
+// ============================================================================
+
+model Attendance {
+  attendance_id        Int                      @id @default(autoincrement())
+  user_id              Int
+  attendance_date      DateTime                 @db.Date
+  status               AttendanceStatus         @default(Hadir)
+  clock_in_at          DateTime?
+  clock_out_at         DateTime?
+  clock_in_lat         Decimal?                 @db.Decimal(10, 7)
+  clock_in_lng         Decimal?                 @db.Decimal(10, 7)
+  clock_out_lat        Decimal?                 @db.Decimal(10, 7)
+  clock_out_lng        Decimal?                 @db.Decimal(10, 7)
+  clock_in_distance_m  Int?
+  clock_out_distance_m Int?
+  location_status      AttendanceLocationStatus @default(GPS_Tidak_Aktif)
+  is_early_leave       Boolean                  @default(false)
+  notes                String?                  @db.VarChar(500)
+  recorded_by          Int?
+  created_at           DateTime                 @default(now())
+  updated_at           DateTime                 @updatedAt
+
+  employee User  @relation("AttendanceEmployee", fields: [user_id], references: [user_id], onDelete: Restrict)
+  recorder User? @relation("AttendanceRecorder", fields: [recorded_by], references: [user_id], onDelete: Restrict)
+
+  @@unique([user_id, attendance_date])
+  @@index([attendance_date])
+  @@index([status])
+  @@index([recorded_by])
+  @@map("attendances")
+}
+
+model AttendanceSetting {
+  setting_id                    Int      @id @default(1)
+  work_start_time               String   @default("08:00") @db.VarChar(5)
+  work_end_time                 String   @default("17:00") @db.VarChar(5)
+  late_tolerance_minutes        Int      @default(30)
+  early_leave_tolerance_minutes Int      @default(30)
+  office_lat                    Decimal? @db.Decimal(10, 7)
+  office_lng                    Decimal? @db.Decimal(10, 7)
+  radius_meters                 Int      @default(300)
+  updated_at                    DateTime @updatedAt
+
+  @@map("attendance_settings")
 }

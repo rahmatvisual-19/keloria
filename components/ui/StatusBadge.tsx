@@ -2,6 +2,10 @@
 
 import React from "react";
 import {
+  ATTENDANCE_LOCATION_LABEL,
+  ATTENDANCE_STATUS_LABEL,
+  AttendanceLocationStatus,
+  AttendanceStatus,
   ORDER_STATUS_LABEL,
   OrderStatus,
   PAYMENT_STATUS_LABEL,
@@ -33,6 +37,16 @@ const COLOR_MAP: Record<string, string> = {
   Aktif: "bg-emerald-50 text-emerald-800 border-emerald-200",
   Nonaktif: "bg-slate-100 text-slate-600 border-slate-200",
 
+  // Status Absensi & Lokasi
+  Hadir: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  Terlambat: "bg-amber-50 text-amber-800 border-amber-200",
+  Izin: "bg-sky-50 text-sky-800 border-sky-200",
+  Sakit: "bg-indigo-50 text-indigo-800 border-indigo-200",
+  Alpa: "bg-red-50 text-red-700 border-red-200",
+  Di_Area: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  Luar_Area: "bg-amber-50 text-amber-800 border-amber-200",
+  GPS_Tidak_Aktif: "bg-slate-100 text-slate-600 border-slate-200",
+
   // Tipe Pelanggan / Role
   B2B: "bg-emerald-900/10 text-emerald-900 border-emerald-900/20",
   B2C: "bg-slate-100 text-slate-700 border-slate-200",
@@ -52,6 +66,8 @@ export function StatusBadge({ status, label }: StatusBadgeProps) {
     label ??
     ORDER_STATUS_LABEL[status as OrderStatus] ??
     PAYMENT_STATUS_LABEL[status as PaymentStatus] ??
+    ATTENDANCE_STATUS_LABEL[status as AttendanceStatus] ??
+    ATTENDANCE_LOCATION_LABEL[status as AttendanceLocationStatus] ??
     (status === "B2B" ? "Mitra B2B" : status === "B2C" ? "Retail" : status);
 
   const classes = COLOR_MAP[status] ?? "bg-slate-100 text-slate-700 border-slate-200";
