@@ -34,6 +34,8 @@ export type ExpenseCategory =
   | "Kemasan"
   | "Operasional"
   | "Lain";
+export type AttendanceStatus = "Hadir" | "Terlambat" | "Izin" | "Sakit" | "Alpa";
+export type AttendanceLocationStatus = "Di_Area" | "Luar_Area" | "GPS_Tidak_Aktif";
 
 export type PermissionMatrix = Record<
   ModuleCode,
@@ -103,6 +105,20 @@ export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
   Belum_Bayar: "Belum Bayar",
   DP_Terbayar: "DP Terbayar",
   Lunas: "Lunas",
+};
+
+export const ATTENDANCE_STATUS_LABEL: Record<AttendanceStatus, string> = {
+  Hadir: "Hadir",
+  Terlambat: "Terlambat",
+  Izin: "Izin",
+  Sakit: "Sakit",
+  Alpa: "Alpa",
+};
+
+export const ATTENDANCE_LOCATION_LABEL: Record<AttendanceLocationStatus, string> = {
+  Di_Area: "Di Area Kerja",
+  Luar_Area: "Luar Area",
+  GPS_Tidak_Aktif: "GPS Tidak Aktif",
 };
 
 export const B2B_STATUS_FLOW: OrderStatus[] = [

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   BookOpen,
+  CalendarCheck,
   Clock,
   Factory,
   LayoutDashboard,
@@ -97,6 +98,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const navItems: NavItem[] = [
     { href: "/", label: "Dasbor Utama", icon: LayoutDashboard },
+    { href: "/absensi", label: "Absensi", icon: CalendarCheck },
     { href: "/sales", label: "Sales & Marketing", icon: ShoppingBag, moduleCode: "SALES" },
     {
       href: "/scm",

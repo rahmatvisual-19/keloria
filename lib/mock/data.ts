@@ -1,14 +1,16 @@
 import {
+  AttendanceLocationStatus,
+  AttendanceStatus,
   CustomerType,
   EmploymentType,
   ExpenseCategory,
   InvoiceType,
   OrderChannel,
   OrderStatus,
+  PayScheme,
   PaymentScheme,
   PaymentStatus,
   PayrollType,
-  PayScheme,
   PoStatus,
   RoleName,
   UserStatus,
@@ -1004,4 +1006,114 @@ export const MONTHLY_SALES_COMPARISON = [
   { month: "Sep", b2b_omzet: 15400000, b2c_omzet: 4100000, b2b_trx: 3, b2c_trx: 25 },
   { month: "Okt", b2b_omzet: 17900000, b2c_omzet: 4850000, b2b_trx: 4, b2c_trx: 29 },
   { month: "Nov", b2b_omzet: 16300000, b2c_omzet: 4040000, b2b_trx: 3, b2c_trx: 24 },
+];
+
+export interface MockAttendanceSetting {
+  setting_id: number;
+  work_start_time: string;
+  work_end_time: string;
+  late_tolerance_minutes: number;
+  early_leave_tolerance_minutes: number;
+  office_lat: number | null;
+  office_lng: number | null;
+  radius_meters: number;
+}
+
+export interface MockAttendance {
+  attendance_id: number;
+  user_id: number;
+  employee_name: string;
+  username: string;
+  role_name: RoleName;
+  employment_type: EmploymentType;
+  attendance_date: string;
+  status: AttendanceStatus;
+  clock_in_at: string | null;
+  clock_out_at: string | null;
+  clock_in_lat: number | null;
+  clock_in_lng: number | null;
+  clock_out_lat: number | null;
+  clock_out_lng: number | null;
+  clock_in_distance_m: number | null;
+  clock_out_distance_m: number | null;
+  location_status: AttendanceLocationStatus;
+  is_early_leave: boolean;
+  notes: string | null;
+}
+
+export const INITIAL_ATTENDANCE_SETTINGS: MockAttendanceSetting = {
+  setting_id: 1,
+  work_start_time: "08:00",
+  work_end_time: "17:00",
+  late_tolerance_minutes: 30,
+  early_leave_tolerance_minutes: 30,
+  office_lat: null,
+  office_lng: null,
+  radius_meters: 300,
+};
+
+export const INITIAL_ATTENDANCES: MockAttendance[] = [
+  {
+    attendance_id: 1,
+    user_id: 2,
+    employee_name: "Rina Wulandari",
+    username: "manager",
+    role_name: "Manager/SDM",
+    employment_type: "Tetap",
+    attendance_date: "2026-12-03",
+    status: "Hadir",
+    clock_in_at: "2026-12-03T01:05:00.000Z",
+    clock_out_at: "2026-12-03T10:02:00.000Z",
+    clock_in_lat: null,
+    clock_in_lng: null,
+    clock_out_lat: null,
+    clock_out_lng: null,
+    clock_in_distance_m: null,
+    clock_out_distance_m: null,
+    location_status: "Di_Area",
+    is_early_leave: false,
+    notes: null,
+  },
+  {
+    attendance_id: 2,
+    user_id: 3,
+    employee_name: "Budi Santoso",
+    username: "pegawai",
+    role_name: "Pegawai",
+    employment_type: "Tetap",
+    attendance_date: "2026-12-03",
+    status: "Hadir",
+    clock_in_at: "2026-12-03T01:22:00.000Z",
+    clock_out_at: "2026-12-03T09:50:00.000Z",
+    clock_in_lat: null,
+    clock_in_lng: null,
+    clock_out_lat: null,
+    clock_out_lng: null,
+    clock_in_distance_m: null,
+    clock_out_distance_m: null,
+    location_status: "Di_Area",
+    is_early_leave: false,
+    notes: null,
+  },
+  {
+    attendance_id: 3,
+    user_id: 4,
+    employee_name: "Dina Kartika",
+    username: "pkl",
+    role_name: "Anak PKL",
+    employment_type: "PKL",
+    attendance_date: "2026-12-03",
+    status: "Terlambat",
+    clock_in_at: "2026-12-03T01:42:00.000Z",
+    clock_out_at: "2026-12-03T09:20:00.000Z",
+    clock_in_lat: null,
+    clock_in_lng: null,
+    clock_out_lat: null,
+    clock_out_lng: null,
+    clock_in_distance_m: null,
+    clock_out_distance_m: null,
+    location_status: "GPS_Tidak_Aktif",
+    is_early_leave: true,
+    notes: "Izin pulang lebih awal urusan kampus",
+  },
 ];

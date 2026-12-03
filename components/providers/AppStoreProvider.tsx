@@ -5,6 +5,8 @@ import {
   ActivityAction,
   ActivityModule,
   INITIAL_ACTIVITY_LOGS,
+  INITIAL_ATTENDANCES,
+  INITIAL_ATTENDANCE_SETTINGS,
   INITIAL_CUSTOMERS,
   INITIAL_EXPENSES,
   INITIAL_INVOICES,
@@ -17,6 +19,8 @@ import {
   INITIAL_SUPPLIERS,
   INITIAL_USERS,
   MockActivityLog,
+  MockAttendance,
+  MockAttendanceSetting,
   MockCustomer,
   MockExpense,
   MockInvoice,
@@ -86,6 +90,10 @@ interface AppStoreContextValue {
   setExpenses: React.Dispatch<React.SetStateAction<MockExpense[]>>;
   payrolls: MockPayroll[];
   setPayrolls: React.Dispatch<React.SetStateAction<MockPayroll[]>>;
+  attendances: MockAttendance[];
+  setAttendances: React.Dispatch<React.SetStateAction<MockAttendance[]>>;
+  attendanceSettings: MockAttendanceSetting;
+  setAttendanceSettings: React.Dispatch<React.SetStateAction<MockAttendanceSetting>>;
   activityLogs: MockActivityLog[];
   logActivity: (
     moduleCode: ActivityModule,
@@ -154,6 +162,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [invoices, setInvoices] = useState<MockInvoice[]>(INITIAL_INVOICES);
   const [expenses, setExpenses] = useState<MockExpense[]>(INITIAL_EXPENSES);
   const [payrolls, setPayrolls] = useState<MockPayroll[]>(INITIAL_PAYROLLS);
+  const [attendances, setAttendances] = useState<MockAttendance[]>(INITIAL_ATTENDANCES);
+  const [attendanceSettings, setAttendanceSettings] = useState<MockAttendanceSetting>(
+    INITIAL_ATTENDANCE_SETTINGS,
+  );
   const [activityLogs, setActivityLogs] = useState<MockActivityLog[]>(INITIAL_ACTIVITY_LOGS);
   const [sessionLogs, setSessionLogs] = useState<MockSessionLog[]>(INITIAL_SESSION_LOGS);
 
@@ -385,6 +397,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         setExpenses,
         payrolls,
         setPayrolls,
+        attendances,
+        setAttendances,
+        attendanceSettings,
+        setAttendanceSettings,
         activityLogs,
         logActivity,
         sessionLogs,
