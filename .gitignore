@@ -37,6 +37,7 @@ yarn-error.log*
 # local uploads & db backups
 /storage/
 /backups/
+!storage/.gitkeep
 
 # vercel
 .vercel
@@ -44,3 +45,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/AGENTS.md
+/temp
+/.agents
