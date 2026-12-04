@@ -1,9 +1,11 @@
 import { Prisma } from "@prisma/client";
+import { recordActivityLog } from "@/lib/activity-log";
 import { hashPassword } from "@/lib/auth";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
-import { invalidateRbacCache } from "@/lib/rbac";
+import { applyPermissionOverrides, getRolePermissions, invalidateRbacCache } from "@/lib/rbac";
+import { ModuleCode, RoleName } from "@/lib/types/domain";
 import {
   findAllRolesWithPermissions,
   findRoleById,
@@ -13,19 +15,51 @@ import {
 } from "./repository";
 import {
   CreateUserInput,
+  ListAuditLogsQuery,
   ListUsersQuery,
   ResetPasswordInput,
   UpdateRolePermissionInput,
   UpdateUserInput,
+  UpdateUserPermissionInput,
 } from "./schema";
 
+export interface UserActorMeta {
+  user_id: number;
+  full_name: string;
+  role_name: string;
+}
+
+function formatDateKey(date: Date | null): string | null {
+  return date ? date.toISOString().slice(0, 10) : null;
+}
+
 function serializeUser<
-  T extends { base_salary: Prisma.Decimal; role: { role_name: string } },
+  T extends {
+    base_salary: Prisma.Decimal;
+    start_date: Date | null;
+    end_date: Date | null;
+    role: { role_name: string };
+    _count?: { user_permissions: number };
+  },
 >(user: T) {
   return {
-    ...user,
+    user_id: (user as unknown as { user_id: number }).user_id,
+    role_id: (user as unknown as { role_id: number }).role_id,
+    full_name: (user as unknown as { full_name: string }).full_name,
+    phone: (user as unknown as { phone: string | null }).phone,
+    employment_type: (user as unknown as { employment_type: string }).employment_type,
+    pay_scheme: (user as unknown as { pay_scheme: string }).pay_scheme,
+    username: (user as unknown as { username: string }).username,
+    status: (user as unknown as { status: string }).status,
+    last_login: (user as unknown as { last_login: Date | null }).last_login,
+    created_at: (user as unknown as { created_at: Date }).created_at,
+    updated_at: (user as unknown as { updated_at: Date }).updated_at,
+    role: user.role,
     role_name: user.role.role_name,
     base_salary: toDecimalString(user.base_salary.toString()),
+    start_date: formatDateKey(user.start_date),
+    end_date: formatDateKey(user.end_date),
+    has_permission_override: Boolean(user._count && user._count.user_permissions > 0),
   };
 }
 
@@ -62,7 +96,7 @@ export async function getUserDetailService(userId: number) {
   return serializeUser(user);
 }
 
-export async function createUserService(input: CreateUserInput) {
+export async function createUserService(input: CreateUserInput, actor?: UserActorMeta) {
   const role = await findRoleById(input.role_id);
   if (!role) {
     throw new BadRequestError("Role yang dipilih tidak ditemukan.");
@@ -83,19 +117,40 @@ export async function createUserService(input: CreateUserInput) {
 
   const passwordHash = await hashPassword(input.password);
 
-  const created = await prisma.user.create({
-    data: {
-      role_id: input.role_id,
-      full_name: input.full_name,
-      phone: input.phone ?? null,
-      employment_type: input.employment_type,
-      pay_scheme: input.pay_scheme,
-      base_salary: toDecimalString(input.base_salary),
-      username: input.username,
-      password_hash: passwordHash,
-      status: input.status,
-    },
-    select: SAFE_USER_SELECT,
+  const created = await prisma.$transaction(async (tx) => {
+    const saved = await tx.user.create({
+      data: {
+        role_id: input.role_id,
+        full_name: input.full_name,
+        phone: input.phone ?? null,
+        employment_type: input.employment_type,
+        pay_scheme: input.pay_scheme,
+        base_salary: toDecimalString(input.base_salary),
+        start_date: input.start_date ? new Date(`${input.start_date}T00:00:00.000Z`) : null,
+        end_date: input.end_date ? new Date(`${input.end_date}T00:00:00.000Z`) : null,
+        username: input.username,
+        password_hash: passwordHash,
+        status: input.status,
+      },
+      select: SAFE_USER_SELECT,
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "USERS",
+          action: "CREATE",
+          entityRef: saved.username,
+          description: `Menambahkan akun pengguna ${saved.full_name} dengan role ${role.role_name}.`,
+        },
+        tx,
+      );
+    }
+
+    return saved;
   });
 
   return serializeUser(created);
@@ -105,6 +160,7 @@ export async function updateUserService(
   userId: number,
   input: UpdateUserInput,
   actorUserId: number,
+  actor?: UserActorMeta,
 ) {
   const existing = await findUserByIdSafe(userId);
   if (!existing) {
@@ -138,6 +194,12 @@ export async function updateUserService(
         ...(input.base_salary !== undefined
           ? { base_salary: toDecimalString(input.base_salary) }
           : {}),
+        ...(input.start_date !== undefined
+          ? { start_date: input.start_date ? new Date(`${input.start_date}T00:00:00.000Z`) : null }
+          : {}),
+        ...(input.end_date !== undefined
+          ? { end_date: input.end_date ? new Date(`${input.end_date}T00:00:00.000Z`) : null }
+          : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
       },
       select: SAFE_USER_SELECT,
@@ -151,30 +213,67 @@ export async function updateUserService(
       });
     }
 
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "USERS",
+          action: input.status === "Nonaktif" ? "DEACTIVATE" : "UPDATE",
+          entityRef: saved.username,
+          description:
+            input.status !== undefined
+              ? `Mengubah status akun ${saved.full_name} menjadi ${input.status}.`
+              : `Memperbarui profil & role pengguna ${saved.full_name}.`,
+        },
+        tx,
+      );
+    }
+
     return saved;
   });
 
   return serializeUser(updated);
 }
 
-export async function resetUserPasswordService(userId: number, input: ResetPasswordInput) {
+export async function resetUserPasswordService(
+  userId: number,
+  input: ResetPasswordInput,
+  actor?: UserActorMeta,
+) {
   const existing = await findUserByIdSafe(userId);
   if (!existing) {
     throw new NotFoundError("Pengguna tidak ditemukan.");
   }
 
   const passwordHash = await hashPassword(input.new_password);
-  await prisma.$transaction([
-    prisma.user.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
       where: { user_id: userId },
       data: { password_hash: passwordHash },
-    }),
+    });
     // Paksa login ulang dengan kata sandi baru
-    prisma.sessionLog.updateMany({
+    await tx.sessionLog.updateMany({
       where: { user_id: userId, status: "Aktif" },
       data: { status: "Logout", logout_at: new Date() },
-    }),
-  ]);
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "USERS",
+          action: "UPDATE",
+          entityRef: existing.username,
+          description: `Mereset kata sandi akun ${existing.full_name} (sesi aktif diputus).`,
+        },
+        tx,
+      );
+    }
+  });
 
   return { user_id: userId, reset: true };
 }
@@ -198,7 +297,10 @@ export async function getPermissionMatrixService() {
   }));
 }
 
-export async function updateRolePermissionService(input: UpdateRolePermissionInput) {
+export async function updateRolePermissionService(
+  input: UpdateRolePermissionInput,
+  actor?: UserActorMeta,
+) {
   const role = await findRoleById(input.role_id);
   if (!role) {
     throw new NotFoundError("Role tidak ditemukan.");
@@ -233,6 +335,18 @@ export async function updateRolePermissionService(input: UpdateRolePermissionInp
 
   invalidateRbacCache(input.role_id);
 
+  if (actor) {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "USERS",
+      action: "UPDATE",
+      entityRef: `${role.role_name}:${updated.module.module_code}`,
+      description: `Memperbarui izin role ${role.role_name} untuk modul ${updated.module.module_code}.`,
+    });
+  }
+
   return {
     role_permission_id: updated.role_permission_id,
     role_id: updated.role_id,
@@ -242,5 +356,191 @@ export async function updateRolePermissionService(input: UpdateRolePermissionInp
     can_create: updated.can_create,
     can_edit: updated.can_edit,
     can_delete: updated.can_delete,
+  };
+}
+
+export async function getUserPermissionsService(userId: number) {
+  const user = await findUserByIdSafe(userId);
+  if (!user) {
+    throw new NotFoundError("Pengguna tidak ditemukan.");
+  }
+
+  const roleName = user.role.role_name as RoleName;
+  const roleDefault = await getRolePermissions(user.role_id);
+  const overrides = await prisma.userPermission.findMany({
+    where: { user_id: userId },
+    include: { module: { select: { module_code: true } } },
+  });
+
+  const effective = applyPermissionOverrides(
+    roleDefault,
+    roleName,
+    overrides.map((o) => ({
+      module_code: o.module.module_code as ModuleCode,
+      can_view: o.can_view,
+      can_create: o.can_create,
+      can_edit: o.can_edit,
+      can_delete: o.can_delete,
+    })),
+  );
+
+  return {
+    user_id: user.user_id,
+    username: user.username,
+    full_name: user.full_name,
+    role_name: roleName,
+    has_override: overrides.length > 0,
+    role_default: roleDefault,
+    effective,
+  };
+}
+
+export async function upsertUserPermissionService(
+  userId: number,
+  input: UpdateUserPermissionInput,
+  actor?: UserActorMeta,
+) {
+  const user = await findUserByIdSafe(userId);
+  if (!user) {
+    throw new NotFoundError("Pengguna tidak ditemukan.");
+  }
+  if (user.role.role_name === "Owner") {
+    throw new ForbiddenError("Izin akun Owner selalu penuh dan tidak dapat di-override.");
+  }
+
+  const mod = await prisma.module.findUnique({ where: { module_code: input.module_code } });
+  if (!mod) {
+    throw new NotFoundError("Modul tidak ditemukan.");
+  }
+
+  await prisma.userPermission.upsert({
+    where: {
+      user_id_module_id: {
+        user_id: userId,
+        module_id: mod.module_id,
+      },
+    },
+    update: {
+      ...(input.can_view !== undefined ? { can_view: input.can_view } : {}),
+      ...(input.can_create !== undefined ? { can_create: input.can_create } : {}),
+      ...(input.can_edit !== undefined ? { can_edit: input.can_edit } : {}),
+      ...(input.can_delete !== undefined ? { can_delete: input.can_delete } : {}),
+    },
+    create: {
+      user_id: userId,
+      module_id: mod.module_id,
+      can_view: input.can_view ?? null,
+      can_create: input.can_create ?? null,
+      can_edit: input.can_edit ?? null,
+      can_delete: input.can_delete ?? null,
+    },
+  });
+
+  if (actor) {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "USERS",
+      action: "UPDATE",
+      entityRef: `${user.username}:${input.module_code}`,
+      description: `Mengatur izin khusus ${user.full_name} pada modul ${input.module_code}.`,
+    });
+  }
+
+  return getUserPermissionsService(userId);
+}
+
+export async function resetUserPermissionsService(userId: number, actor?: UserActorMeta) {
+  const user = await findUserByIdSafe(userId);
+  if (!user) {
+    throw new NotFoundError("Pengguna tidak ditemukan.");
+  }
+
+  await prisma.userPermission.deleteMany({ where: { user_id: userId } });
+
+  if (actor) {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "USERS",
+      action: "UPDATE",
+      entityRef: user.username,
+      description: `Mereset izin khusus ${user.full_name} kembali ke default role ${user.role.role_name}.`,
+    });
+  }
+
+  return getUserPermissionsService(userId);
+}
+
+export async function listAuditLogsService(query: ListAuditLogsQuery) {
+  const where: Prisma.ActivityLogWhereInput = {
+    ...(query.module_code && query.module_code !== "ALL"
+      ? { module_code: query.module_code }
+      : {}),
+    ...(query.action && query.action !== "ALL" ? { action: query.action } : {}),
+    ...(query.search
+      ? {
+          OR: [
+            { actor_name: { contains: query.search, mode: "insensitive" } },
+            { entity_ref: { contains: query.search, mode: "insensitive" } },
+            { description: { contains: query.search, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+
+  const skip = (query.page - 1) * query.limit;
+
+  const [activityRows, activityTotal, sessionRows] = await Promise.all([
+    prisma.activityLog.findMany({
+      where,
+      orderBy: { created_at: "desc" },
+      skip,
+      take: query.limit,
+    }),
+    prisma.activityLog.count({ where }),
+    prisma.sessionLog.findMany({
+      orderBy: { login_at: "desc" },
+      take: 50,
+      include: {
+        user: {
+          select: {
+            username: true,
+            full_name: true,
+            role: { select: { role_name: true } },
+          },
+        },
+      },
+    }),
+  ]);
+
+  return {
+    activity_logs: activityRows.map((l) => ({
+      log_id: l.log_id,
+      timestamp: l.created_at.toISOString(),
+      actor_name: l.actor_name,
+      actor_role: l.actor_role,
+      module_code: l.module_code,
+      action: l.action,
+      entity_ref: l.entity_ref,
+      description: l.description,
+    })),
+    activity_meta: {
+      page: query.page,
+      limit: query.limit,
+      total: activityTotal,
+      total_pages: Math.max(1, Math.ceil(activityTotal / query.limit)),
+    },
+    session_logs: sessionRows.map((s) => ({
+      session_id: s.session_id,
+      username: s.user.username,
+      full_name: s.user.full_name,
+      role_name: s.user.role.role_name,
+      login_at: s.login_at.toISOString(),
+      logout_at: s.logout_at ? s.logout_at.toISOString() : null,
+      status: s.status,
+    })),
   };
 }

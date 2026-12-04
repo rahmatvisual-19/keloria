@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useMemo, useState } from "react";
+import { useAuthSession } from "./AuthSessionProvider";
 import {
   ActivityAction,
   ActivityModule,
@@ -44,8 +45,9 @@ import {
 } from "@/lib/types/domain";
 
 interface AppStoreContextValue {
-  // Auth & RBAC state
+  // Auth & RBAC state (tersinkron dengan AuthSessionProvider dari /api/v1/auth/me)
   currentUser: SessionUser | null;
+  isAuthLoading: boolean;
   isOwner: boolean;
   isManagerOrOwner: boolean;
   can: (moduleCode: ModuleCode, action: PermissionAction) => boolean;
@@ -147,12 +149,13 @@ function toSessionUser(
 }
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
+  const { sessionUser, isAuthLoading, logoutSession } = useAuthSession();
   const [rolePermissions, setRolePermissions] = useState<Record<RoleName, PermissionMatrix>>(
     () => structuredClone(ROLE_PERMISSION_DEFAULTS),
   );
   const [userPermissions, setUserPermissions] = useState<UserPermissionOverrides>({});
   const [users, setUsers] = useState<MockUser[]>(INITIAL_USERS);
-  const [activeUserId, setActiveUserId] = useState<number | null>(1); // Default Owner agar UI langsung terlihat
+  const [previewUserId, setPreviewUserId] = useState<number | null>(null);
   const [products, setProducts] = useState<MockProduct[]>(INITIAL_PRODUCTS);
   const [materials, setMaterials] = useState<MockMaterial[]>(INITIAL_MATERIALS);
   const [suppliers, setSuppliers] = useState<MockSupplier[]>(INITIAL_SUPPLIERS);
@@ -170,11 +173,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [sessionLogs, setSessionLogs] = useState<MockSessionLog[]>(INITIAL_SESSION_LOGS);
 
   const currentUser = useMemo(() => {
-    if (activeUserId === null) return null;
-    const found = users.find((u) => u.user_id === activeUserId);
-    if (!found || found.status !== "Aktif") return null;
-    return toSessionUser(found, rolePermissions, userPermissions);
-  }, [activeUserId, users, rolePermissions, userPermissions]);
+    if (previewUserId !== null) {
+      const found = users.find((u) => u.user_id === previewUserId);
+      if (found && found.status === "Aktif") {
+        return toSessionUser(found, rolePermissions, userPermissions);
+      }
+    }
+    return sessionUser;
+  }, [previewUserId, users, rolePermissions, userPermissions, sessionUser]);
 
   const isOwner = currentUser?.role_name === "Owner";
   const isManagerOrOwner =
@@ -242,7 +248,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const loginAsRole = (role: RoleName) => {
     const found = users.find((u) => u.role_name === role && u.status === "Aktif");
     if (found) {
-      setActiveUserId(found.user_id);
+      setPreviewUserId(found.user_id);
       const nowIso = new Date().toISOString();
       setSessionLogs((prev) => [
         {
@@ -280,7 +286,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     if (found.status !== "Aktif") {
       return { ok: false, message: "Akun Anda berstatus Nonaktif. Hubungi Owner." };
     }
-    setActiveUserId(found.user_id);
+    setPreviewUserId(found.user_id);
     const nowIso = new Date().toISOString();
     setSessionLogs((prev) => [
       {
@@ -334,7 +340,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         ...prev,
       ]);
     }
-    setActiveUserId(null);
+    setPreviewUserId(null);
+    void logoutSession();
   };
 
   const updateRolePermission = (
@@ -365,6 +372,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     <AppStoreContext.Provider
       value={{
         currentUser,
+        isAuthLoading,
         isOwner,
         isManagerOrOwner,
         can,

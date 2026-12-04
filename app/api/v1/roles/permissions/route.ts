@@ -24,9 +24,9 @@ export const GET = withAuth(
  * Memperbarui hak akses untuk role non-Owner dan menginvalidasi cache RBAC.
  */
 export const PATCH = withAuth(
-  async (request) => {
+  async (request, { user }) => {
     const body = await parseBody(request, updateRolePermissionSchema);
-    const updated = await updateRolePermissionService(body);
+    const updated = await updateRolePermissionService(body, user);
     return ok(updated, "Hak akses role berhasil diperbarui.");
   },
   { roles: ["Owner"] },

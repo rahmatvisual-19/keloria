@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
-import { useAppStore } from "@/components/providers/AppStoreProvider";
+import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
@@ -25,18 +25,24 @@ import { FormField } from "@/components/ui/FormField";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
-import { formatDateTime } from "@/lib/client/format";
-import { toDecimalString } from "@/lib/money";
 import {
-  ActivityAction,
-  ActivityModule,
-  MockActivityLog,
-  MockSessionLog,
-  MockUser,
-} from "@/lib/mock/data";
+  ApiAuditLogsPayload,
+  ApiUserRow,
+  useAuditLogsQuery,
+  useCreateUserMutation,
+  useResetUserPasswordMutation,
+  useResetUserPermissionsMutation,
+  useRolePermissionsQuery,
+  useUpdateRolePermissionMutation,
+  useUpdateUserMutation,
+  useUpdateUserPermissionMutation,
+  useUserPermissionsQuery,
+  useUsersQuery,
+} from "@/lib/api/users";
+import { formatDate, formatDateTime } from "@/lib/client/format";
+import { toDecimalString } from "@/lib/money";
 import { ModuleCode, PermissionAction, RoleName } from "@/lib/types/domain";
 
-const ROLES: RoleName[] = ["Owner", "Manager/SDM", "Pegawai", "Anak PKL"];
 const MODULES: ModuleCode[] = ["SALES", "SCM", "FINANCE", "HR"];
 const ACTIONS: { key: PermissionAction; short: string }[] = [
   { key: "view", short: "V" },
@@ -45,7 +51,7 @@ const ACTIONS: { key: PermissionAction; short: string }[] = [
   { key: "delete", short: "D" },
 ];
 
-const ACTION_BADGE_STYLE: Record<ActivityAction, string> = {
+const ACTION_BADGE_STYLE: Record<string, string> = {
   LOGIN: "bg-sky-50 text-sky-800 border-sky-200",
   LOGOUT: "bg-slate-100 text-slate-600 border-slate-200",
   CREATE: "bg-emerald-50 text-emerald-800 border-emerald-200",
@@ -56,56 +62,68 @@ const ACTION_BADGE_STYLE: Record<ActivityAction, string> = {
   DEACTIVATE: "bg-red-50 text-red-700 border-red-200",
 };
 
+type ActivityRow = ApiAuditLogsPayload["activity_logs"][number];
+type SessionRow = ApiAuditLogsPayload["session_logs"][number];
+
 export default function UsersPage() {
-  const {
-    isOwner,
-    users,
-    setUsers,
-    rolePermissions,
-    updateRolePermission,
-    userPermissions,
-    setUserPermissionOverride,
-    resetUserPermissionOverrides,
-    getEffectivePermissions,
-    activityLogs,
-    logActivity,
-    sessionLogs,
-  } = useAppStore();
+  const { isOwner } = useAuthSession();
   const { showToast } = useToast();
 
   const [activeTab, setActiveTab] = useState<"users" | "rbac" | "logs">("users");
-  const [toggleTarget, setToggleTarget] = useState<MockUser | null>(null);
+  const [toggleTarget, setToggleTarget] = useState<ApiUserRow | null>(null);
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
-  const [editingUser, setEditingUser] = useState<MockUser | null>(null);
+  const [editingUser, setEditingUser] = useState<ApiUserRow | null>(null);
 
-  // Target user untuk panel user_permissions (izin khusus per individu)
-  const nonOwnerUsers = useMemo(() => users.filter((u) => u.role_name !== "Owner"), [users]);
-  const [selectedOverrideUserId, setSelectedOverrideUserId] = useState<number>(() => {
-    const pkl = users.find((u) => u.role_name === "Anak PKL");
-    return pkl?.user_id ?? nonOwnerUsers[0]?.user_id ?? 0;
-  });
-  const selectedOverrideUser = useMemo(
-    () =>
-      nonOwnerUsers.find((u) => u.user_id === selectedOverrideUserId) ?? nonOwnerUsers[0] ?? null,
-    [nonOwnerUsers, selectedOverrideUserId],
-  );
+  const [selectedOverrideUserId, setSelectedOverrideUserId] = useState<number>(0);
 
   // Modal Reset Password
-  const [resetTarget, setResetTarget] = useState<MockUser | null>(null);
-  const [newPassword, setNewPassword] = useState("Kelo#12345");
+  const [resetTarget, setResetTarget] = useState<ApiUserRow | null>(null);
+  const [newPassword, setNewPassword] = useState("");
   const [showNewPass, setShowNewPass] = useState(false);
 
   // Filter Log Aktivitas
   const [logModuleFilter, setLogModuleFilter] = useState<string>("ALL");
   const [logActionFilter, setLogActionFilter] = useState<string>("ALL");
 
-  const filteredActivityLogs = useMemo(() => {
-    return activityLogs.filter((l) => {
-      if (logModuleFilter !== "ALL" && l.module_code !== logModuleFilter) return false;
-      if (logActionFilter !== "ALL" && l.action !== logActionFilter) return false;
-      return true;
-    });
-  }, [activityLogs, logModuleFilter, logActionFilter]);
+  const usersQuery = useUsersQuery(isOwner);
+  const roleMatrixQuery = useRolePermissionsQuery(isOwner);
+  const auditLogsQuery = useAuditLogsQuery(
+    { module_code: logModuleFilter, action: logActionFilter },
+    isOwner && activeTab === "logs",
+  );
+
+  const createUserMut = useCreateUserMutation();
+  const updateUserMut = useUpdateUserMutation();
+  const resetPasswordMut = useResetUserPasswordMutation();
+  const updateRolePermMut = useUpdateRolePermissionMutation();
+  const updateUserPermMut = useUpdateUserPermissionMutation();
+  const resetUserPermMut = useResetUserPermissionsMutation();
+
+  const users = useMemo(() => usersQuery.data?.items ?? [], [usersQuery.data]);
+  const roleMatrix = useMemo(() => roleMatrixQuery.data ?? [], [roleMatrixQuery.data]);
+
+  const roleIdByName = useMemo(() => {
+    const map = new Map<RoleName, number>();
+    for (const r of roleMatrix) {
+      map.set(r.role_name, r.role_id);
+    }
+    return map;
+  }, [roleMatrix]);
+
+  const nonOwnerUsers = useMemo(() => users.filter((u) => u.role_name !== "Owner"), [users]);
+  const selectedOverrideUser = useMemo(
+    () =>
+      nonOwnerUsers.find((u) => u.user_id === selectedOverrideUserId) ??
+      nonOwnerUsers.find((u) => u.role_name === "Anak PKL") ??
+      nonOwnerUsers[0] ??
+      null,
+    [nonOwnerUsers, selectedOverrideUserId],
+  );
+
+  const userPermQuery = useUserPermissionsQuery(
+    selectedOverrideUser?.user_id ?? 0,
+    isOwner && activeTab === "rbac" && Boolean(selectedOverrideUser),
+  );
 
   if (!isOwner) {
     return (
@@ -124,106 +142,96 @@ export default function UsersPage() {
     );
   }
 
-  const handleSaveUser = (values: EmployeeFormValues) => {
-    if (modalMode === "create") {
-      const nextId = Math.max(0, ...users.map((u) => u.user_id)) + 1;
-      setUsers((prev) => [
-        ...prev,
-        {
-          user_id: nextId,
+  const handleSaveUser = async (values: EmployeeFormValues) => {
+    const roleId = roleIdByName.get(values.role_name);
+    if (!roleId) {
+      showToast("Data role belum termuat, coba beberapa saat lagi.", "error");
+      return;
+    }
+
+    try {
+      if (modalMode === "create") {
+        await createUserMut.mutateAsync({
+          role_id: roleId,
           full_name: values.full_name,
-          username: values.username,
-          phone: values.phone || "-",
-          role_name: values.role_name,
+          phone: values.phone || null,
           employment_type: values.employment_type,
           pay_scheme: values.pay_scheme,
           base_salary: toDecimalString(values.base_salary),
-          start_date: values.start_date,
-          end_date: values.end_date,
+          start_date: values.start_date || null,
+          end_date: values.end_date || null,
+          username: values.username,
+          password: values.password,
           status: "Aktif",
-          last_login: new Date().toISOString(),
-        },
-      ]);
-      logActivity(
-        "USERS",
-        "CREATE",
-        values.username,
-        `Menambahkan akun pengguna ${values.full_name} dengan role ${values.role_name}.`,
-      );
-      showToast(
-        `Pengguna ${values.full_name} berhasil ditambahkan`,
-        "success",
-        `Role: ${values.role_name}`,
-      );
-    } else if (modalMode === "edit" && editingUser) {
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.user_id === editingUser.user_id
-            ? {
-                ...u,
-                full_name: values.full_name,
-                phone: values.phone || "-",
-                role_name: values.role_name,
-                employment_type: values.employment_type,
-                pay_scheme: values.pay_scheme,
-                base_salary: toDecimalString(values.base_salary),
-                start_date: values.start_date,
-                end_date: values.end_date,
-              }
-            : u,
-        ),
-      );
-      logActivity(
-        "USERS",
-        "UPDATE",
-        editingUser.username,
-        `Memperbarui profil & role pengguna ${values.full_name}.`,
-      );
-      showToast(`Data ${values.full_name} berhasil diperbarui`);
+        });
+        showToast(
+          `Pengguna ${values.full_name} berhasil ditambahkan`,
+          "success",
+          `Role: ${values.role_name}`,
+        );
+      } else if (modalMode === "edit" && editingUser) {
+        await updateUserMut.mutateAsync({
+          userId: editingUser.user_id,
+          payload: {
+            role_id: roleId,
+            full_name: values.full_name,
+            phone: values.phone || null,
+            employment_type: values.employment_type,
+            pay_scheme: values.pay_scheme,
+            base_salary: toDecimalString(values.base_salary),
+            start_date: values.start_date || null,
+            end_date: values.end_date || null,
+          },
+        });
+        showToast(`Data ${values.full_name} berhasil diperbarui`);
+      }
+      setModalMode(null);
+      setEditingUser(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Gagal menyimpan data pengguna.", "error");
     }
-    setModalMode(null);
-    setEditingUser(null);
   };
 
-  const confirmToggleStatus = () => {
+  const confirmToggleStatus = async () => {
     if (!toggleTarget) return;
     const nextStatus = toggleTarget.status === "Aktif" ? "Nonaktif" : "Aktif";
-    setUsers((prev) =>
-      prev.map((u) => (u.user_id === toggleTarget.user_id ? { ...u, status: nextStatus } : u)),
-    );
-    logActivity(
-      "USERS",
-      nextStatus === "Nonaktif" ? "DEACTIVATE" : "UPDATE",
-      toggleTarget.username,
-      `Mengubah status akun ${toggleTarget.full_name} menjadi ${nextStatus}.`,
-    );
-    showToast(
-      `Status ${toggleTarget.full_name} diubah menjadi ${nextStatus}`,
-      nextStatus === "Nonaktif" ? "info" : "success",
-    );
-    setToggleTarget(null);
+    try {
+      await updateUserMut.mutateAsync({
+        userId: toggleTarget.user_id,
+        payload: { status: nextStatus },
+      });
+      showToast(
+        `Status ${toggleTarget.full_name} diubah menjadi ${nextStatus}`,
+        nextStatus === "Nonaktif" ? "info" : "success",
+      );
+      setToggleTarget(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Gagal mengubah status akun.", "error");
+    }
   };
 
-  const handleResetPassword = (e: React.FormEvent) => {
+  const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget || newPassword.length < 8) return;
-    logActivity(
-      "USERS",
-      "UPDATE",
-      resetTarget.username,
-      `Mereset kata sandi akun ${resetTarget.full_name} (sesi aktif diputus).`,
-    );
-    showToast(
-      `Kata sandi ${resetTarget.full_name} direset`,
-      "success",
-      "Pengguna wajib login ulang dengan kata sandi baru.",
-    );
-    setResetTarget(null);
-    setNewPassword("Kelo#12345");
-    setShowNewPass(false);
+    try {
+      await resetPasswordMut.mutateAsync({
+        userId: resetTarget.user_id,
+        newPassword,
+      });
+      showToast(
+        `Kata sandi ${resetTarget.full_name} direset`,
+        "success",
+        "Pengguna wajib login ulang dengan kata sandi baru.",
+      );
+      setResetTarget(null);
+      setNewPassword("");
+      setShowNewPass(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Gagal mereset kata sandi.", "error");
+    }
   };
 
-  const userColumns: ColumnDef<MockUser>[] = [
+  const userColumns: ColumnDef<ApiUserRow>[] = [
     {
       key: "name",
       header: "Nama & Username",
@@ -243,9 +251,17 @@ export default function UsersPage() {
       key: "emp",
       header: "Status Kerja",
       render: (u) => (
-        <span className="text-xs text-slate-700">
-          {u.employment_type} • {u.pay_scheme}
-        </span>
+        <div>
+          <span className="text-xs text-slate-700">
+            {u.employment_type} • {u.pay_scheme}
+          </span>
+          {(u.start_date || u.end_date) && (
+            <p className="text-[11px] text-slate-400">
+              {u.start_date ? formatDate(u.start_date) : "-"} s.d.{" "}
+              {u.end_date ? formatDate(u.end_date) : "Sekarang"}
+            </p>
+          )}
+        </div>
       ),
     },
     {
@@ -284,7 +300,7 @@ export default function UsersPage() {
                 icon: <KeyRound className="h-3.5 w-3.5" />,
                 onClick: () => {
                   setResetTarget(u);
-                  setNewPassword("Kelo#12345");
+                  setNewPassword("");
                   setShowNewPass(false);
                 },
               },
@@ -299,7 +315,7 @@ export default function UsersPage() {
     },
   ];
 
-  const activityColumns: ColumnDef<MockActivityLog>[] = [
+  const activityColumns: ColumnDef<ActivityRow>[] = [
     {
       key: "time",
       header: "Waktu (WIB)",
@@ -324,7 +340,9 @@ export default function UsersPage() {
             {l.module_code}
           </span>
           <span
-            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${ACTION_BADGE_STYLE[l.action]}`}
+            className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+              ACTION_BADGE_STYLE[l.action] ?? "border-slate-200 bg-slate-100 text-slate-700"
+            }`}
           >
             {l.action}
           </span>
@@ -343,11 +361,13 @@ export default function UsersPage() {
     },
   ];
 
-  const sessionColumns: ColumnDef<MockSessionLog>[] = [
+  const sessionColumns: ColumnDef<SessionRow>[] = [
     {
       key: "sid",
       header: "ID Sesi",
-      render: (s) => <span className="font-mono text-xs text-slate-700">{s.session_id}</span>,
+      render: (s) => (
+        <span className="font-mono text-xs text-slate-700">{s.session_id.slice(0, 12)}...</span>
+      ),
     },
     {
       key: "user",
@@ -384,6 +404,9 @@ export default function UsersPage() {
       ),
     },
   ];
+
+  const activityLogs = auditLogsQuery.data?.activity_logs ?? [];
+  const sessionLogs = auditLogsQuery.data?.session_logs ?? [];
 
   return (
     <AppLayout>
@@ -438,7 +461,7 @@ export default function UsersPage() {
           }`}
         >
           <Activity className="h-4 w-4" />
-          Log Aktivitas &amp; Sesi ({activityLogs.length})
+          Log Aktivitas &amp; Sesi
         </button>
       </div>
 
@@ -449,6 +472,7 @@ export default function UsersPage() {
           rowKey={(u) => u.user_id}
           searchPlaceholder="Cari nama atau username..."
           searchKeys={(u) => `${u.full_name} ${u.username} ${u.role_name}`}
+          emptyTitle={usersQuery.isLoading ? "Memuat pengguna..." : "Belum ada pengguna"}
         />
       )}
 
@@ -463,8 +487,8 @@ export default function UsersPage() {
                 E = Edit, D = Delete)
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Baris Owner selalu terkunci penuh. Pengaturan default: Anak PKL (Sales &amp; SCM),
-                Pegawai (+Finance operasional), Manager/SDM (+HR &amp; Laporan Bulanan).
+                Baris Owner selalu terkunci penuh. Perubahan langsung tersimpan ke database dan
+                memperbarui cache RBAC server.
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -480,58 +504,77 @@ export default function UsersPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {ROLES.map((role) => {
-                    const locked = role === "Owner";
+                  {roleMatrix.map((roleItem) => {
+                    const locked = roleItem.is_locked;
                     return (
-                      <tr key={role} className={locked ? "bg-emerald-50/30" : ""}>
+                      <tr key={roleItem.role_id} className={locked ? "bg-emerald-50/30" : ""}>
                         <td className="px-5 py-3.5">
                           <div className="flex items-center gap-2">
-                            <StatusBadge status={role} />
+                            <StatusBadge status={roleItem.role_name} />
                             {locked && <Lock className="h-3.5 w-3.5 text-slate-400" />}
                           </div>
                         </td>
-                        {MODULES.map((mod) => (
-                          <td key={mod} className="px-4 py-3.5">
-                            <div className="flex items-center justify-center gap-2">
-                              {ACTIONS.map((act) => {
-                                const checked = rolePermissions[role][mod][act.key];
-                                return (
-                                  <label
-                                    key={act.key}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium ${
-                                      checked
-                                        ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                                        : "border-slate-200 bg-white text-slate-400"
-                                    } ${locked ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      disabled={locked}
-                                      onChange={(e) => {
-                                        updateRolePermission(role, mod, act.key, e.target.checked);
-                                        logActivity(
-                                          "USERS",
-                                          "UPDATE",
-                                          `${role}:${mod}.${act.key}`,
-                                          `Mengubah izin role ${role} pada ${mod}.${act.key} menjadi ${
-                                            e.target.checked ? "AKTIF" : "NONAKTIF"
-                                          }.`,
-                                        );
-                                        showToast(
-                                          `Izin ${role} → ${mod}.${act.key} diperbarui`,
-                                          "info",
-                                        );
-                                      }}
-                                      className="h-3.5 w-3.5 accent-emerald-800"
-                                    />
-                                    {act.short}
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </td>
-                        ))}
+                        {MODULES.map((mod) => {
+                          const perm = roleItem.permissions.find((p) => p.module_code === mod);
+                          if (!perm) return <td key={mod} className="px-4 py-3.5 text-center">-</td>;
+                          const permFlags: Record<PermissionAction, boolean> = {
+                            view: perm.can_view,
+                            create: perm.can_create,
+                            edit: perm.can_edit,
+                            delete: perm.can_delete,
+                          };
+                          return (
+                            <td key={mod} className="px-4 py-3.5">
+                              <div className="flex items-center justify-center gap-2">
+                                {ACTIONS.map((act) => {
+                                  const checked = permFlags[act.key];
+                                  return (
+                                    <label
+                                      key={act.key}
+                                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium ${
+                                        checked
+                                          ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                          : "border-slate-200 bg-white text-slate-400"
+                                      } ${locked ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        disabled={locked || updateRolePermMut.isPending}
+                                        onChange={async (e) => {
+                                          const nextFlags = { ...permFlags, [act.key]: e.target.checked };
+                                          try {
+                                            await updateRolePermMut.mutateAsync({
+                                              role_id: roleItem.role_id,
+                                              module_id: perm.module_id,
+                                              can_view: nextFlags.view,
+                                              can_create: nextFlags.create,
+                                              can_edit: nextFlags.edit,
+                                              can_delete: nextFlags.delete,
+                                            });
+                                            showToast(
+                                              `Izin ${roleItem.role_name} → ${mod}.${act.key} diperbarui`,
+                                              "info",
+                                            );
+                                          } catch (err) {
+                                            showToast(
+                                              err instanceof Error
+                                                ? err.message
+                                                : "Gagal memperbarui izin role.",
+                                              "error",
+                                            );
+                                          }
+                                        }}
+                                        className="h-3.5 w-3.5 accent-emerald-800"
+                                      />
+                                      {act.short}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          );
+                        })}
                       </tr>
                     );
                   })}
@@ -550,10 +593,8 @@ export default function UsersPage() {
                     Izin Khusus Per Individu (<code>user_permissions</code>)
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    Berikan pengecualian akses untuk akun tertentu tanpa mengubah aturan default
-                    role. Contoh: pilih <strong>Anak PKL</strong> lalu centang{" "}
-                    <strong>FINANCE → V</strong> agar menu Finance muncul khusus untuk akun
-                    tersebut.
+                    Berikan pengecualian akses untuk akun tertentu di database tanpa mengubah
+                    aturan default role.
                   </p>
                 </div>
 
@@ -567,26 +608,28 @@ export default function UsersPage() {
                     {nonOwnerUsers.map((u) => (
                       <option key={u.user_id} value={u.user_id}>
                         {u.full_name} (@{u.username}) — {u.role_name}
-                        {userPermissions[u.user_id] ? " [Override]" : ""}
+                        {u.has_permission_override ? " [Override]" : ""}
                       </option>
                     ))}
                   </select>
 
-                  {userPermissions[selectedOverrideUser.user_id] && (
+                  {userPermQuery.data?.has_override && (
                     <button
                       type="button"
-                      onClick={() => {
-                        resetUserPermissionOverrides(selectedOverrideUser.user_id);
-                        logActivity(
-                          "USERS",
-                          "UPDATE",
-                          selectedOverrideUser.username,
-                          `Mereset izin khusus (user_permissions) ${selectedOverrideUser.full_name} kembali ke default role ${selectedOverrideUser.role_name}.`,
-                        );
-                        showToast(
-                          `Izin khusus ${selectedOverrideUser.full_name} direset ke default role`,
-                          "info",
-                        );
+                      disabled={resetUserPermMut.isPending}
+                      onClick={async () => {
+                        try {
+                          await resetUserPermMut.mutateAsync(selectedOverrideUser.user_id);
+                          showToast(
+                            `Izin khusus ${selectedOverrideUser.full_name} direset ke default role`,
+                            "info",
+                          );
+                        } catch (err) {
+                          showToast(
+                            err instanceof Error ? err.message : "Gagal mereset izin khusus.",
+                            "error",
+                          );
+                        }
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
                     >
@@ -597,90 +640,104 @@ export default function UsersPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="px-5 py-3">Modul</th>
-                      <th className="px-4 py-3">Default Role ({selectedOverrideUser.role_name})</th>
-                      <th className="px-4 py-3 text-center">Izin Efektif Akun Ini</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {MODULES.map((mod) => {
-                      const roleDefault = rolePermissions[selectedOverrideUser.role_name][mod];
-                      const effective = getEffectivePermissions(selectedOverrideUser)[mod];
-                      return (
-                        <tr key={mod}>
-                          <td className="px-5 py-3.5 font-semibold text-slate-900">{mod}</td>
-                          <td className="px-4 py-3.5 text-xs text-slate-500">
-                            {ACTIONS.filter((a) => roleDefault[a.key])
-                              .map((a) => a.short)
-                              .join(" · ") || "Tidak ada akses"}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center justify-center gap-2">
-                              {ACTIONS.map((act) => {
-                                const checked = effective[act.key];
-                                const isOverridden = checked !== roleDefault[act.key];
-                                return (
-                                  <label
-                                    key={act.key}
-                                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                                      isOverridden
-                                        ? "border-amber-400 bg-amber-50 text-amber-950"
-                                        : checked
-                                          ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                                          : "border-slate-200 bg-white text-slate-400"
-                                    }`}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) => {
-                                        const nextVal = e.target.checked;
-                                        setUserPermissionOverride(
-                                          selectedOverrideUser.user_id,
-                                          mod,
-                                          act.key,
-                                          nextVal,
-                                        );
-                                        logActivity(
-                                          "USERS",
-                                          "UPDATE",
-                                          `${selectedOverrideUser.username}:${mod}.${act.key}`,
-                                          `Mengatur izin khusus ${selectedOverrideUser.full_name} pada ${mod}.${act.key} menjadi ${
-                                            nextVal ? "AKTIF" : "NONAKTIF"
-                                          }.`,
-                                        );
-                                        showToast(
-                                          `Izin khusus ${selectedOverrideUser.full_name} → ${mod}.${act.key} diperbarui`,
-                                          "info",
-                                        );
-                                      }}
-                                      className="h-3.5 w-3.5 accent-emerald-800"
-                                    />
-                                    {act.short}
-                                    {isOverridden && (
-                                      <span className="ml-0.5 text-[10px] font-bold text-amber-700">
-                                        *
-                                      </span>
-                                    )}
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              {userPermQuery.data && (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="px-5 py-3">Modul</th>
+                        <th className="px-4 py-3">Default Role ({selectedOverrideUser.role_name})</th>
+                        <th className="px-4 py-3 text-center">Izin Efektif Akun Ini</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {MODULES.map((mod) => {
+                        const roleDefault = userPermQuery.data.role_default[mod];
+                        const effective = userPermQuery.data.effective[mod];
+                        return (
+                          <tr key={mod}>
+                            <td className="px-5 py-3.5 font-semibold text-slate-900">{mod}</td>
+                            <td className="px-4 py-3.5 text-xs text-slate-500">
+                              {ACTIONS.filter((a) => roleDefault[a.key])
+                                .map((a) => a.short)
+                                .join(" · ") || "Tidak ada akses"}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center justify-center gap-2">
+                                {ACTIONS.map((act) => {
+                                  const checked = effective[act.key];
+                                  const isOverridden = checked !== roleDefault[act.key];
+                                  const fieldKey =
+                                    act.key === "view"
+                                      ? "can_view"
+                                      : act.key === "create"
+                                        ? "can_create"
+                                        : act.key === "edit"
+                                          ? "can_edit"
+                                          : "can_delete";
+                                  return (
+                                    <label
+                                      key={act.key}
+                                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                                        isOverridden
+                                          ? "border-amber-400 bg-amber-50 text-amber-950"
+                                          : checked
+                                            ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                                            : "border-slate-200 bg-white text-slate-400"
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        disabled={updateUserPermMut.isPending}
+                                        onChange={async (e) => {
+                                          const nextVal = e.target.checked;
+                                          try {
+                                            await updateUserPermMut.mutateAsync({
+                                              userId: selectedOverrideUser.user_id,
+                                              payload: {
+                                                module_code: mod,
+                                                [fieldKey]:
+                                                  nextVal === roleDefault[act.key] ? null : nextVal,
+                                              },
+                                            });
+                                            showToast(
+                                              `Izin khusus ${selectedOverrideUser.full_name} → ${mod}.${act.key} diperbarui`,
+                                              "info",
+                                            );
+                                          } catch (err) {
+                                            showToast(
+                                              err instanceof Error
+                                                ? err.message
+                                                : "Gagal menyimpan izin khusus.",
+                                              "error",
+                                            );
+                                          }
+                                        }}
+                                        className="h-3.5 w-3.5 accent-emerald-800"
+                                      />
+                                      {act.short}
+                                      {isOverridden && (
+                                        <span className="ml-0.5 text-[10px] font-bold text-amber-700">
+                                          *
+                                        </span>
+                                      )}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <div className="border-t border-slate-100 bg-slate-50/50 px-5 py-2.5 text-[11px] text-slate-500">
                 Tanda <strong className="text-amber-700">*</strong> menandakan izin khusus (
-                <code>user_permissions</code>) yang berbeda dari default role. Perubahan langsung
-                berlaku saat beralih akun lewat Role Switcher di sidebar.
+                <code>user_permissions</code>) yang berbeda dari default role dan langsung berlaku
+                di server pada request berikutnya.
               </div>
             </div>
           )}
@@ -694,11 +751,12 @@ export default function UsersPage() {
               Log Aktivitas Sistem (Real-Time Audit Trail)
             </h2>
             <DataTable
-              data={filteredActivityLogs}
+              data={activityLogs}
               columns={activityColumns}
               rowKey={(l) => l.log_id}
               searchPlaceholder="Cari pengguna, referensi, atau keterangan..."
               searchKeys={(l) => `${l.actor_name} ${l.entity_ref} ${l.description} ${l.module_code}`}
+              emptyTitle={auditLogsQuery.isLoading ? "Memuat log..." : "Belum ada aktivitas"}
               filters={
                 <>
                   <select
@@ -707,13 +765,11 @@ export default function UsersPage() {
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
                   >
                     <option value="ALL">Semua Modul</option>
-                    {(["AUTH", "USERS", "SALES", "SCM", "FINANCE", "HR"] as ActivityModule[]).map(
-                      (m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ),
-                    )}
+                    {["AUTH", "USERS", "SALES", "SCM", "FINANCE", "HR", "ATTENDANCE"].map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
                   </select>
                   <select
                     value={logActionFilter}
@@ -721,18 +777,16 @@ export default function UsersPage() {
                     className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
                   >
                     <option value="ALL">Semua Aksi</option>
-                    {(
-                      [
-                        "LOGIN",
-                        "LOGOUT",
-                        "CREATE",
-                        "UPDATE",
-                        "VERIFY",
-                        "STATUS_CHANGE",
-                        "CANCEL",
-                        "DEACTIVATE",
-                      ] as ActivityAction[]
-                    ).map((a) => (
+                    {[
+                      "LOGIN",
+                      "LOGOUT",
+                      "CREATE",
+                      "UPDATE",
+                      "VERIFY",
+                      "STATUS_CHANGE",
+                      "CANCEL",
+                      "DEACTIVATE",
+                    ].map((a) => (
                       <option key={a} value={a}>
                         {a}
                       </option>
@@ -745,7 +799,7 @@ export default function UsersPage() {
 
           <div>
             <h2 className="mb-3 text-sm font-bold text-slate-900">
-              Riwayat Sesi Login (`session_logs` — PRD Proses 1.1)
+              Riwayat Sesi Login (<code>session_logs</code>)
             </h2>
             <DataTable
               data={sessionLogs}
@@ -798,6 +852,7 @@ export default function UsersPage() {
                     value={newPassword}
                     minLength={8}
                     onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
                     className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm"
                     required
                   />
@@ -821,9 +876,10 @@ export default function UsersPage() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                  disabled={resetPasswordMut.isPending}
+                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
-                  Simpan Sandi Baru
+                  {resetPasswordMut.isPending ? "Menyimpan..." : "Simpan Sandi Baru"}
                 </button>
               </div>
             </form>

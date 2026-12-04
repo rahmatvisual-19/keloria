@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setAuthNavigationHandlers } from "@/lib/client/http";
+import { AuthSessionProvider } from "./AuthSessionProvider";
 import { AppStoreProvider } from "./AppStoreProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 
@@ -36,9 +37,11 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthRouterBridge />
-      <AppStoreProvider>
-        <ToastProvider>{children}</ToastProvider>
-      </AppStoreProvider>
+      <AuthSessionProvider>
+        <AppStoreProvider>
+          <ToastProvider>{children}</ToastProvider>
+        </AppStoreProvider>
+      </AuthSessionProvider>
     </QueryClientProvider>
   );
 }

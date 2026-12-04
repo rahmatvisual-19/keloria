@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { paginationQuerySchema } from "@/lib/validate";
 
+const DATE_YYYYMMDD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
 export const userIdParamSchema = z.object({
   id: z.coerce.number().int().positive("ID pengguna tidak valid."),
 });
@@ -17,6 +19,8 @@ export const createUserSchema = z.object({
   employment_type: z.enum(["Tetap", "PKL"]),
   pay_scheme: z.enum(["Bulanan", "Mingguan"]),
   base_salary: z.union([z.number().min(0), z.string().regex(/^\d+(\.\d{1,2})?$/)]).default(0),
+  start_date: z.string().regex(DATE_YYYYMMDD_REGEX).optional().nullable(),
+  end_date: z.string().regex(DATE_YYYYMMDD_REGEX).optional().nullable(),
   username: z
     .string()
     .trim()
@@ -34,6 +38,8 @@ export const updateUserSchema = z.object({
   employment_type: z.enum(["Tetap", "PKL"]).optional(),
   pay_scheme: z.enum(["Bulanan", "Mingguan"]).optional(),
   base_salary: z.union([z.number().min(0), z.string().regex(/^\d+(\.\d{1,2})?$/)]).optional(),
+  start_date: z.string().regex(DATE_YYYYMMDD_REGEX).optional().nullable(),
+  end_date: z.string().regex(DATE_YYYYMMDD_REGEX).optional().nullable(),
   status: z.enum(["Aktif", "Nonaktif"]).optional(),
 });
 
@@ -50,8 +56,23 @@ export const updateRolePermissionSchema = z.object({
   can_delete: z.boolean(),
 });
 
+export const updateUserPermissionSchema = z.object({
+  module_code: z.enum(["SALES", "SCM", "FINANCE", "HR"]),
+  can_view: z.boolean().nullable().optional(),
+  can_create: z.boolean().nullable().optional(),
+  can_edit: z.boolean().nullable().optional(),
+  can_delete: z.boolean().nullable().optional(),
+});
+
+export const listAuditLogsQuerySchema = paginationQuerySchema.extend({
+  module_code: z.string().trim().optional(),
+  action: z.string().trim().optional(),
+});
+
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type UpdateRolePermissionInput = z.infer<typeof updateRolePermissionSchema>;
+export type UpdateUserPermissionInput = z.infer<typeof updateUserPermissionSchema>;
+export type ListAuditLogsQuery = z.infer<typeof listAuditLogsQuerySchema>;

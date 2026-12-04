@@ -1,57 +1,71 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Leaf, Lock, User } from "lucide-react";
-import { useAppStore } from "@/components/providers/AppStoreProvider";
+import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { FormField } from "@/components/ui/FormField";
 import { useToast } from "@/components/ui/Toast";
-import { RoleName } from "@/lib/types/domain";
+import { useLoginMutation } from "@/lib/api/auth";
 
-const DEMO_ACCOUNTS: { label: string; username: string; role: RoleName }[] = [
-  { label: "Owner (Ibu Syahrani)", username: "owner", role: "Owner" },
-  { label: "Manager / SDM", username: "manager", role: "Manager/SDM" },
-  { label: "Pegawai Operasional", username: "pegawai", role: "Pegawai" },
-  { label: "Anak PKL", username: "pkl", role: "Anak PKL" },
+const SEED_DEMO_ACCOUNTS: {
+  label: string;
+  username: string;
+  password: string;
+}[] = [
+  { label: "Owner (Ibu Syahrani)", username: "owner", password: "owner123" },
+  { label: "Manager / SDM", username: "manager", password: "manager123" },
+  { label: "Pegawai Operasional", username: "pegawai", password: "pegawai123" },
+  { label: "Anak PKL", username: "pkl", password: "magangpkl123" },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
-  const { loginWithCredentials, loginAsRole } = useAppStore();
+  const { sessionUser, isAuthLoading } = useAuthSession();
+  const loginMutation = useLoginMutation();
   const { showToast } = useToast();
 
-  const [username, setUsername] = useState("owner");
-  const [password, setPassword] = useState("Kelo#12345");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const isDevMode = process.env.NODE_ENV !== "production";
+
+  useEffect(() => {
+    if (!isAuthLoading && sessionUser) {
+      router.replace("/");
+    }
+  }, [isAuthLoading, sessionUser, router]);
+
+  const performLogin = async (loginUsername: string, loginPassword: string) => {
     setError(null);
-
-    if (!username.trim() || !password.trim()) {
+    if (!loginUsername.trim() || !loginPassword.trim()) {
       setError("Username dan kata sandi wajib diisi.");
       return;
     }
 
-    setSubmitting(true);
-    const result = loginWithCredentials(username, password);
-    setSubmitting(false);
-
-    if (!result.ok) {
-      setError(result.message ?? "Login gagal.");
-      return;
+    try {
+      await loginMutation.mutateAsync({
+        username: loginUsername.trim(),
+        password: loginPassword,
+      });
+      showToast("Berhasil masuk ke Kelo-ERP");
+      router.replace("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Username atau kata sandi salah.");
     }
-
-    showToast("Berhasil masuk ke Kelo-ERP");
-    router.push("/");
   };
 
-  const quickLogin = (role: RoleName) => {
-    loginAsRole(role);
-    showToast(`Masuk sebagai ${role}`);
-    router.push("/");
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void performLogin(username, password);
+  };
+
+  const quickLogin = (acc: (typeof SEED_DEMO_ACCOUNTS)[number]) => {
+    setUsername(acc.username);
+    setPassword(acc.password);
+    void performLogin(acc.username, acc.password);
   };
 
   return (
@@ -69,22 +83,23 @@ export default function LoginPage() {
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-emerald-100/80">
               Kelola PO B2B Make-to-Order (DP 50%), pesanan ritel B2C, kebutuhan bahan baku BOM,
-              arus kas, hingga penggajian dalam satu basis data terpusat.
+              arus kas, absensi harian, hingga penggajian dalam satu basis data terpusat.
             </p>
           </div>
 
-          <div className="mt-8 rounded-xl border border-white/10 bg-white/5 p-4 text-xs text-emerald-100/80">
-            <p className="font-semibold text-white">Akun Contoh (Pratinjau UI):</p>
-            <p className="mt-1">
-              Username: <code className="text-emerald-300">owner</code> /{" "}
-              <code className="text-emerald-300">manager</code> /{" "}
-              <code className="text-emerald-300">pegawai</code> /{" "}
-              <code className="text-emerald-300">pkl</code>
-            </p>
-            <p className="mt-0.5">
-              Kata sandi: <code className="text-emerald-300">Kelo#12345</code>
-            </p>
-          </div>
+          {isDevMode && (
+            <div className="mt-8 rounded-xl border border-white/10 bg-white/5 p-4 text-xs text-emerald-100/80">
+              <p className="font-semibold text-white">Akun Seed Awal (Mode Development):</p>
+              <ul className="mt-1.5 space-y-0.5">
+                {SEED_DEMO_ACCOUNTS.map((a) => (
+                  <li key={a.username}>
+                    <code className="text-emerald-300">{a.username}</code> /{" "}
+                    <code className="text-emerald-200">{a.password}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
         {/* Panel Form Login Kanan */}
@@ -101,6 +116,7 @@ export default function LoginPage() {
                 <input
                   id="username"
                   type="text"
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Contoh: owner"
@@ -115,6 +131,7 @@ export default function LoginPage() {
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
@@ -139,30 +156,33 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={loginMutation.isPending}
               className="w-full rounded-lg bg-emerald-900 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
             >
-              {submitting ? "Memeriksa..." : "Masuk"}
+              {loginMutation.isPending ? "Memeriksa..." : "Masuk"}
             </button>
           </form>
 
-          <div className="mt-6 border-t border-slate-200 pt-5">
-            <p className="mb-2.5 text-xs font-medium text-slate-500">
-              Atau masuk cepat untuk uji tampilan per role:
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.username}
-                  type="button"
-                  onClick={() => quickLogin(acc.role)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:border-emerald-700 hover:bg-emerald-50/50 hover:text-emerald-900"
-                >
-                  {acc.label}
-                </button>
-              ))}
+          {isDevMode && (
+            <div className="mt-6 border-t border-slate-200 pt-5">
+              <p className="mb-2.5 text-xs font-medium text-slate-500">
+                Masuk cepat akun seed (Development):
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {SEED_DEMO_ACCOUNTS.map((acc) => (
+                  <button
+                    key={acc.username}
+                    type="button"
+                    disabled={loginMutation.isPending}
+                    onClick={() => quickLogin(acc)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:border-emerald-700 hover:bg-emerald-50/50 hover:text-emerald-900 disabled:opacity-50"
+                  >
+                    {acc.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

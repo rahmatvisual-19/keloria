@@ -1,6 +1,8 @@
 export const queryKeys = {
   me: ["auth", "me"] as const,
   users: ["users"] as const,
+  userPermissions: (userId: number) => ["users", "permissions", userId] as const,
+  userLogs: ["users", "logs"] as const,
   rolePermissions: ["roles", "permissions"] as const,
   products: ["sales", "products"] as const,
   customers: ["sales", "customers"] as const,

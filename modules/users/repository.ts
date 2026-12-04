@@ -12,6 +12,8 @@ export const SAFE_USER_SELECT = {
   employment_type: true,
   pay_scheme: true,
   base_salary: true,
+  start_date: true,
+  end_date: true,
   username: true,
   status: true,
   last_login: true,
@@ -21,6 +23,11 @@ export const SAFE_USER_SELECT = {
     select: {
       role_id: true,
       role_name: true,
+    },
+  },
+  _count: {
+    select: {
+      user_permissions: true,
     },
   },
 } satisfies Prisma.UserSelect;
