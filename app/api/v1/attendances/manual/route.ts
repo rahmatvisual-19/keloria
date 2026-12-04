@@ -11,7 +11,7 @@ import { recordManualAttendanceService } from "@/modules/attendance/service";
 export const POST = withAuth(
   async (request, { user }) => {
     const body = await parseBody(request, manualAttendanceSchema);
-    const saved = await recordManualAttendanceService(body, user.user_id);
+    const saved = await recordManualAttendanceService(body, user.user_id, user);
     return ok(saved, "Status kehadiran pegawai berhasil disimpan.");
   },
   { roles: ["Owner", "Manager/SDM"] },

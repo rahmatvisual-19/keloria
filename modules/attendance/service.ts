@@ -1,4 +1,5 @@
 import { AttendanceStatus, Prisma } from "@prisma/client";
+import { recordActivityLog } from "@/lib/activity-log";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import {
@@ -138,7 +139,16 @@ export async function getAttendanceSettingsService() {
   return ensureAttendanceSetting();
 }
 
-export async function updateAttendanceSettingsService(input: UpdateAttendanceSettingsInput) {
+export interface AttendanceActorMeta {
+  user_id: number;
+  full_name: string;
+  role_name: string;
+}
+
+export async function updateAttendanceSettingsService(
+  input: UpdateAttendanceSettingsInput,
+  actor?: AttendanceActorMeta,
+) {
   if (parseTimeToMinutes(input.work_end_time) <= parseTimeToMinutes(input.work_start_time)) {
     throw new BadRequestError("Jam pulang harus lebih akhir daripada jam masuk.");
   }
@@ -172,10 +182,26 @@ export async function updateAttendanceSettingsService(input: UpdateAttendanceSet
     },
   });
 
+  if (actor) {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "ATTENDANCE",
+      action: "UPDATE",
+      entityRef: "SETTINGS",
+      description: `Memperbarui jam kerja (${input.work_start_time}-${input.work_end_time} WIB) & radius ${input.radius_meters} m.`,
+    });
+  }
+
   return serializeSetting(updated);
 }
 
-export async function clockInService(userId: number, input: ClockAttendanceInput) {
+export async function clockInService(
+  userId: number,
+  input: ClockAttendanceInput,
+  actor?: AttendanceActorMeta,
+) {
   const now = new Date();
   const wib = getWibDateParts(now);
 
@@ -234,11 +260,30 @@ export async function clockInService(userId: number, input: ClockAttendanceInput
       },
     });
 
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "ATTENDANCE",
+          action: "CREATE",
+          entityRef: `ABS-${wib.dateKey}`,
+          description: `Absen masuk (${status}) pada ${wib.dateKey}.`,
+        },
+        tx,
+      );
+    }
+
     return serializeAttendance(created);
   });
 }
 
-export async function clockOutService(userId: number, input: ClockAttendanceInput) {
+export async function clockOutService(
+  userId: number,
+  input: ClockAttendanceInput,
+  actor?: AttendanceActorMeta,
+) {
   const now = new Date();
   const wib = getWibDateParts(now);
 
@@ -307,6 +352,21 @@ export async function clockOutService(userId: number, input: ClockAttendanceInpu
         notes: mergedNotes,
       },
     });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "ATTENDANCE",
+          action: "UPDATE",
+          entityRef: `ABS-${wib.dateKey}`,
+          description: `Absen pulang pada ${wib.dateKey}${isEarlyLeave ? " (Pulang Cepat)" : ""}.`,
+        },
+        tx,
+      );
+    }
 
     return serializeAttendance(updated);
   });
@@ -434,10 +494,11 @@ export async function listTeamAttendancesService(query: ListTeamAttendancesQuery
 export async function recordManualAttendanceService(
   input: ManualAttendanceInput,
   actorUserId: number,
+  actor?: AttendanceActorMeta,
 ) {
   const targetUser = await prisma.user.findUnique({
     where: { user_id: input.user_id },
-    select: { user_id: true, status: true },
+    select: { user_id: true, full_name: true, status: true },
   });
   if (!targetUser) {
     throw new NotFoundError("Pegawai tidak ditemukan.");
@@ -447,39 +508,59 @@ export async function recordManualAttendanceService(
   const targetDate = input.attendance_date
     ? new Date(`${input.attendance_date}T00:00:00.000Z`)
     : wibToday.attendanceDate;
+  const dateKey = formatDateKey(targetDate);
 
-  const saved = await prisma.attendance.upsert({
-    where: {
-      user_id_attendance_date: {
-        user_id: input.user_id,
-        attendance_date: targetDate,
-      },
-    },
-    update: {
-      status: input.status,
-      notes: input.notes ?? null,
-      recorded_by: actorUserId,
-    },
-    create: {
-      user_id: input.user_id,
-      attendance_date: targetDate,
-      status: input.status,
-      notes: input.notes ?? null,
-      recorded_by: actorUserId,
-      location_status: "GPS_Tidak_Aktif",
-    },
-    include: {
-      employee: {
-        select: {
-          user_id: true,
-          full_name: true,
-          username: true,
-          employment_type: true,
-          role: { select: { role_name: true } },
+  const saved = await prisma.$transaction(async (tx) => {
+    const upserted = await tx.attendance.upsert({
+      where: {
+        user_id_attendance_date: {
+          user_id: input.user_id,
+          attendance_date: targetDate,
         },
       },
-      recorder: { select: { full_name: true } },
-    },
+      update: {
+        status: input.status,
+        notes: input.notes ?? null,
+        recorded_by: actorUserId,
+      },
+      create: {
+        user_id: input.user_id,
+        attendance_date: targetDate,
+        status: input.status,
+        notes: input.notes ?? null,
+        recorded_by: actorUserId,
+        location_status: "GPS_Tidak_Aktif",
+      },
+      include: {
+        employee: {
+          select: {
+            user_id: true,
+            full_name: true,
+            username: true,
+            employment_type: true,
+            role: { select: { role_name: true } },
+          },
+        },
+        recorder: { select: { full_name: true } },
+      },
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "ATTENDANCE",
+          action: "UPDATE",
+          entityRef: `ABS-${dateKey}`,
+          description: `Mencatat status ${input.status} untuk ${targetUser.full_name} (${dateKey}).`,
+        },
+        tx,
+      );
+    }
+
+    return upserted;
   });
 
   return serializeAttendance(saved);

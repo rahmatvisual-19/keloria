@@ -21,9 +21,9 @@ export const GET = withAuth(async () => {
  * Perbarui pengaturan jam kerja & toleransi (khusus Owner & Manager/SDM).
  */
 export const PATCH = withAuth(
-  async (request) => {
+  async (request, { user }) => {
     const body = await parseBody(request, updateAttendanceSettingsSchema);
-    const updated = await updateAttendanceSettingsService(body);
+    const updated = await updateAttendanceSettingsService(body, user);
     return ok(updated, "Pengaturan absensi berhasil diperbarui.");
   },
   { roles: ["Owner", "Manager/SDM"] },

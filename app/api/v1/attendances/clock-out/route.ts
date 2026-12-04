@@ -10,7 +10,7 @@ import { clockOutService } from "@/modules/attendance/service";
  */
 export const POST = withAuth(async (request, { user }) => {
   const body = await parseBody(request, clockAttendanceSchema);
-  const updated = await clockOutService(user.user_id, body);
+  const updated = await clockOutService(user.user_id, body, user);
   return ok(updated, "Absen pulang berhasil dicatat.");
 });
 

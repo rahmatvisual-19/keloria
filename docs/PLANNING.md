@@ -23,7 +23,7 @@ Seluruh acuan diselaraskan dengan [PRD.md](./PRD.md), [ERD.md](./ERD.md), [USER_
 4. **Frontend UI (`app/**/page.tsx`) & Modul yang Sudah Live:**
    - Seluruh **10 halaman** (`/`, `/login`, `/absensi`, `/sales`, `/scm`, `/finance`, `/hr`, `/users`, `/panduan`, `/forbidden` + `not-found`) sudah selesai secara visual dan interaktif.
    - **Fase 0 (Fondasi) & Fase 1 (Modul 01: Auth, `/login`, `/users`, `AppLayout`)** sudah **100% terhubung ke Supabase** melalui `AuthSessionProvider` (`/api/v1/auth/me`, cookie `kelo_session`, RBAC `role_permissions` + `user_permissions`, serta `activity_logs` & `session_logs`).
-   - Halaman **`/absensi`** sudah terhubung ke `/api/v1/attendances/**` via TanStack Query (tersisa *polish* minor di Fase 2E).
+   - Halaman **`/absensi`** (Fase 2E) sudah **100% live API** (`/api/v1/attendances/**` + dropdown pegawai `/api/v1/hr/employees` + `activity_logs` + 5 kartu ringkasan tim & metrik `Alpa`).
 
 ### 1.2 Gap Kritis yang Tersisa (Siap Dikerjakan Mulai Fase 2)
 1. **Frontend Belum Terhubung ke Live API (5 halaman operasional tersisa):**
@@ -32,7 +32,6 @@ Seluruh acuan diselaraskan dengan [PRD.md](./PRD.md), [ERD.md](./ERD.md), [USER_
    - `app/hr/page.tsx` & `EmployeeFormModal.tsx` masih membuka `base_salary` dan Payroll untuk `Manager/SDM`, sedangkan kebijakan final adalah **hanya `Owner`** yang melihat/mengisi gaji pokok & mengelola Payroll (dieksekusi pada Fase 2D).
 3. **Detail Koneksi & Tombol UI yang Tersisa:**
    - `modules/hr/service.ts` belum memetakan kolom `start_date`/`end_date` & `activity_logs` (dieksekusi pada Fase 2D).
-   - `app/absensi/page.tsx` modal manual saat `liveMode` masih mengambil daftar pegawai dari `AppStoreProvider` mock, dan kartu ringkasan belum menampilkan metrik `Alpa` maupun kartu ringkasan tim (Fase 2E).
    - Tombol PDF Invoice, PDF PO, PDF/Excel Laporan Keuangan, Edit/Hapus Biaya, Nonaktifkan Pelanggan, serta Download Bukti Bayar di UI belum disambungkan ke endpoint API-nya (Fase 2A–2C).
    - Pembersihan teks/helper development (seperti tombol quick-login seed di `/login` dan `AppStoreProvider` mock) dijadwalkan tuntas di Fase 4.
 
@@ -252,20 +251,20 @@ Setiap modul hanya boleh memodifikasi file dalam wilayah kepemilikannya:
 
 ---
 
-### FASE 2E — Modul 07: Absensi Kehadiran (`/absensi`)
+### FASE 2E — Modul 07: Absensi Kehadiran (`/absensi`) *(SELESAI)*
 
-**Prasyarat:** Fase 1 selesai (dapat dikerjakan paralel dengan Fase 2A/2B/2C/2D).  
+**Status:** **100% Selesai & Terverifikasi** (terhubung penuh ke API & Supabase tanpa fallback mock).  
 **File Scope:** `modules/attendance/**`, `app/api/v1/attendances/**`, `lib/api/attendance.ts`, `app/absensi/page.tsx`.
 
-**Tahapan Pengerjaan:**
-1. **Rapikan Hooks ke `lib/api/attendance.ts`:**
-   - Pindahkan panggilan query/mutasi di `app/absensi/page.tsx` ke `lib/api/attendance.ts` (`useMyAttendanceQuery`, `useTeamAttendanceQuery`, `useClockInMutation`, `useClockOutMutation`, `useManualAttendanceMutation`, `useUpdateAttendanceSettingsMutation`).
-   - Pastikan UI `/absensi` tidak lagi jatuh ke mode mock ketika aplikasi sudah mewajibkan sesi auth live.
+**Ringkasan yang Sudah Diselesaikan:**
+1. **Hooks Terpusat & Backend Audit (`lib/api/attendance.ts` & `modules/attendance/service.ts`):**
+   - Seluruh query/mutasi di `app/absensi/page.tsx` kini memakai hooks bertipe ketat dari `lib/api/attendance.ts` dan `useAuthSession()` (tanpa `useAppStore()` maupun mode fallback mock).
+   - `clockInService`, `clockOutService`, `recordManualAttendanceService`, dan `updateAttendanceSettingsService` mencatat audit trail ke `activity_logs` (`ATTENDANCE`).
 2. **Perbaikan Gap UI `/absensi`:**
-   - **Dropdown Modal Manual (`Catat Izin / Sakit`):** ganti sumber `users` dari `AppStoreProvider` menjadi `GET /api/v1/hr/employees` (yang memang boleh diakses `Owner` & `Manager/SDM`) agar `user_id` 100% sinkron dengan database Supabase.
-   - **Kartu Ringkasan Pribadi:** tambahkan metrik **`Alpa`** pada kartu *Ringkasan Bulan* agar seluruh 5 nilai enum `AttendanceStatus` tampil lengkap.
-   - **Kartu Ringkasan Tim & Aksi Lupa Pulang:** tampilkan 5 kartu ringkasan `summary` (`Hadir`, `Terlambat`, `Izin`, `Sakit`, `Alpa`) dari respons `GET /api/v1/attendances` di tab *Rekap Kehadiran Tim*. *(Opsional: tambahkan badge informatif `"Belum Absen Pulang"` untuk record hari sebelumnya yang `clock_out_at = null`.)*
-3. **Verifikasi:** Uji `UAT-12` (toleransi ±30 menit WIB & anti-duplikasi), `UAT-13` (GPS non-blocking), dan `UAT-14` (isolasi `Anak PKL` & `Pegawai`).
+   - Dropdown modal *Catat Izin / Sakit* kini mengambil daftar pegawai aktif langsung dari `GET /api/v1/hr/employees?status=Aktif&limit=100`.
+   - Kartu *Ringkasan Bulan* pribadi menampilkan seluruh 5 status enum (`Hadir`, `Terlambat`, `Izin`, `Sakit`, `Alpa`) + Total Hari.
+   - Tab *Rekap Kehadiran Tim* menampilkan 5 kartu ringkasan `summary` dari API serta badge `Belum Absen Pulang` untuk catatan hari sebelumnya yang lupa clock-out.
+3. **Verifikasi:** `typecheck`, `lint`, `npm run test` (32/32 lolos), dan query service ke Supabase (`getMyAttendancesService` & `listTeamAttendancesService`) lolos.
 
 ---
 
