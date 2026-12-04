@@ -1,19 +1,28 @@
 # Panduan Deploy Free / Student Tier — Kelo-ERP
 
-Kelo-ERP dirancang ringan agar dapat dijalankan gratis pada tier pelajar/UMKM menggunakan **Vercel / Render / Railway** untuk aplikasi Next.js dan **Neon / Supabase** untuk PostgreSQL.
+Kelo-ERP dirancang ringan agar dapat dijalankan gratis pada tier pelajar/UMKM menggunakan **Vercel / Render / Railway** untuk aplikasi Next.js dan **Supabase** (PostgreSQL + Storage) atau **Neon**.
 
 ---
 
-## 1. Menyiapkan Database PostgreSQL Gratis (Neon atau Supabase)
+## 1. Menyiapkan Database PostgreSQL & Storage (Supabase)
 
-1. Buat proyek baru di [Neon](https://neon.tech) atau [Supabase](https://supabase.com) (pilih region terdekat: **Singapore `ap-southeast-1`**).
-2. Salin connection string PostgreSQL (format `postgresql://user:pass@host:5432/dbname?sslmode=require`).
-3. Dari komputer lokal (dengan `.env` mengarah ke `DATABASE_URL` produksi), terapkan migrasi & seed awal:
+1. Buat proyek baru di [Supabase](https://supabase.com) (atau [Neon](https://neon.tech) untuk DB saja). Pilih region terdekat (misal Singapore `ap-southeast-1` / Tokyo `ap-northeast-1`).
+2. Salin connection string PostgreSQL dari menu **Connect**:
+   - `DATABASE_URL`: URI **Transaction Pooler** (port `6543` dengan `?pgbouncer=true`).
+   - `DIRECT_URL`: URI **Direct / Session Pooler** (port `5432`).
+3. Buat **Private Bucket** untuk bukti bayar di **Supabase Dashboard → Storage → New bucket**:
+   - Nama bucket: **`payment-proofs`**
+   - Matikan opsi **Public bucket** (harus *Private*).
+4. Ambil kredensial API di **Supabase Dashboard → Project Settings → API**:
+   - `SUPABASE_URL`: **Project URL** (`https://[PROJECT-REF].supabase.co`).
+   - `SUPABASE_SERVICE_ROLE_KEY`: key **`sb_secret_...`** (bagian *Secret keys*) atau legacy **`service_role`** JWT (*jangan* memakai `sb_publishable_...` / `anon`).
+5. Dari komputer lokal (dengan `.env` mengarah ke `DATABASE_URL` & `DIRECT_URL` Supabase), terapkan skema & seed awal:
    ```bash
-   npx prisma migrate deploy
+   npx prisma db push
+   npm run db:generate
    npm run db:seed
    ```
-4. **Segera login sebagai `owner` dan ganti password awal `Kelo#12345`!**
+6. **Segera login sebagai `owner` (password seed: `owner123`) dan ganti password awal!**
 
 ---
 
@@ -24,13 +33,18 @@ Setel variabel lingkungan berikut di dashboard platform:
 
 | Variabel | Nilai Produksi |
 |---|---|
-| `DATABASE_URL` | Connection string PostgreSQL (Neon/Supabase) |
+| `DATABASE_URL` | Connection string Transaction Pooler Supabase (`?pgbouncer=true`) |
+| `DIRECT_URL` | Connection string Direct / Session Pooler Supabase (port `5432`) |
 | `JWT_SECRET` | String acak kriptografis minimal 32 karakter (`openssl rand -hex 32`) |
 | `JWT_EXPIRES_IN` | `8h` |
 | `COOKIE_NAME` | `kelo_session` |
 | `COOKIE_SAME_SITE` | `lax` *(karena frontend & API berada di satu domain)* |
 | `CLIENT_ORIGIN` | `https://kelo-erp.domainanda.com` *(tanpa trailing slash)* |
 | `NEXT_PUBLIC_API_BASE_URL` | *(kosongkan agar request memakai origin yang sama)* |
+| `STORAGE_DRIVER` | `supabase` |
+| `SUPABASE_URL` | `https://[PROJECT-REF].supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Key `sb_secret_...` atau legacy `service_role` *(hanya di server)* |
+| `SUPABASE_STORAGE_BUCKET` | `payment-proofs` |
 | `NODE_ENV` | `production` |
 
 ### Opsi B: Frontend & API di Domain Berbeda (Lintas Domain)
@@ -41,11 +55,12 @@ Jika Anda memisahkan deployment frontend (`https://app.keloria.id`) dan API (`ht
 
 ---
 
-## 3. Catatan Penting Penyimpanan Bukti Bayar di Serverless
+## 3. Penyimpanan Bukti Bayar (`lib/storage.ts`)
 
-- Secara default, `lib/storage.ts` menyimpan bukti bayar di disk lokal (`UPLOAD_DIR="./storage/uploads"`, di luar folder `public`).
-- Pada deployment **VPS / Render Persistent Disk / Railway Volume**, disk bersifat persisten sehingga driver lokal langsung berfungsi.
-- Pada deployment **serverless (Vercel)**, sistem berkas lokal bersifat sementara (*ephemeral*) dan hilang setelah instance tidur. Untuk produksi di Vercel, ganti implementasi `saveProofFile()` dan `readProofFile()` di `lib/storage.ts` agar menggunakan **Supabase Storage (private bucket)** atau **Vercel Blob** — kontrak fungsi tidak perlu berubah.
+- Implementasi default (`STORAGE_DRIVER="supabase"`) mengunggah file bukti bayar (`.jpg`, `.jpeg`, `.png`, `.pdf`, maks **2 MB**) ke **private bucket Supabase Storage** (`proofs/<uuid>.<ext>`) dan membacanya kembali melalui endpoint terautentikasi `GET /api/v1/finance/payments/:id/proof`.
+- `lib/storage.ts` mendukung key format baru **`sb_secret_...`** (header `apikey`) maupun legacy **`service_role`** JWT (`Authorization: Bearer` + `apikey`).
+- Karena file disimpan di Supabase Storage (bukan disk container), deployment di platform serverless seperti **Vercel** aman dan persisten.
+- Opsi `STORAGE_DRIVER="local"` (`UPLOAD_DIR="./storage/uploads"`) tetap tersedia sebagai fallback bila menjalankan di VPS/lokal tanpa Supabase Storage.
 
 ---
 
@@ -53,8 +68,5 @@ Jika Anda memisahkan deployment frontend (`https://app.keloria.id`) dan API (`ht
 
 - **Rate-limit login (`lib/rate-limit.ts`):** Memakai `Map` in-memory (5 percobaan/menit/IP). Pada serverless/multi-instance, counter tidak terbagi antar instance dan ter-reset saat cold start. Untuk perlindungan produksi skala besar, migrasikan ke **Upstash Redis**.
 - **Backup otomatis PostgreSQL:**
-  - Neon/Supabase menyediakan snapshot harian otomatis.
-  - Untuk backup tambahan mandiri, jadwalkan `scripts/backup-db.sh` dengan `cron`:
-    ```cron
-    0 2 * * * DATABASE_URL="postgresql://..." /path/to/keloria/scripts/backup-db.sh >> /var/log/kelo-backup.log 2>&1
-    ```
+  - Supabase menyediakan snapshot harian otomatis sesuai tier proyek.
+  - Untuk backup tambahan mandiri, jadwalkan `scripts/backup-db.sh` (Linux/macOS) atau `scripts/backup-db.ps1` (Windows) berbasis `pg_dump`.
