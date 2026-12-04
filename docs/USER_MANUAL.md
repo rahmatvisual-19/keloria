@@ -10,9 +10,9 @@ Panduan pengoperasian **Kelo-ERP** untuk seluruh tim UMKM Keloria (**Owner**, **
 2. Masukkan **Username** dan **Kata Sandi** pada halaman Login (`/login`).
 3. Daftar akun awal hasil *seed* database (`prisma/seed.ts`):
    - `owner` — **Owner** (Ibu Syahrani Devi, password awal `owner123`): akses penuh semua modul, manajemen user, payroll, dasbor penjualan, laporan keuangan, dan rekap absensi tim.
-   - `manager` — **Manager/SDM** (password awal `manager123`): akses operasional (Sales, SCM, Finance), kelola data pekerja non-sensitif di HR, serta rekap & pengaturan absensi tim.
+   - `manager` — **Manager/SDM** (password awal `manager123`): akses operasional (Sales, SCM, Finance + Laporan Bulanan), kelola tambah/edit data pekerja non-sensitif di HR (tanpa melihat/mengisi gaji pokok & tanpa akses Payroll), serta rekap & pengaturan absensi tim.
    - `pegawai` — **Pegawai** (password awal `pegawai123`): akses operasional (Sales, SCM, Finance) dan absensi pribadi (`/absensi`); tanpa akses menu HR.
-   - `pkl` — **Anak PKL** (password awal `magangpkl123`): input Sales & SCM dan absensi pribadi (`/absensi`); tanpa akses HR dan tanpa verifikasi pembayaran Finance.
+   - `pkl` — **Anak PKL** (password awal `magangpkl123`): input Sales & SCM, **lihat saja** pada Finance (dapat melihat invoice & biaya, tidak bisa verifikasi pembayaran atau catat biaya), dan absensi pribadi (`/absensi`); tanpa akses HR.
    *(Catatan: Pada mode pratinjau UI / mock store, kata sandi contoh di form login adalah `Kelo#12345` atau gunakan tombol quick login. **Wajib segera ganti password akun seed** sebelum pemakaian produksi.)*
 
 ---

@@ -1,0 +1,23 @@
+export const queryKeys = {
+  me: ["auth", "me"] as const,
+  users: ["users"] as const,
+  rolePermissions: ["roles", "permissions"] as const,
+  products: ["sales", "products"] as const,
+  customers: ["sales", "customers"] as const,
+  orders: ["sales", "orders"] as const,
+  salesDashboard: (months: number) => ["sales", "dashboard", months] as const,
+  materials: ["scm", "materials"] as const,
+  suppliers: ["scm", "suppliers"] as const,
+  purchaseOrders: ["scm", "purchase-orders"] as const,
+  stockAlerts: ["scm", "stock-alerts"] as const,
+  invoices: ["finance", "invoices"] as const,
+  expenses: ["finance", "expenses"] as const,
+  cashflow: ["finance", "cashflow"] as const,
+  financialReport: (month: string) => ["reports", "financial", month] as const,
+  employees: ["hr", "employees"] as const,
+  payrolls: ["hr", "payrolls"] as const,
+  attendanceMe: ["attendance", "me"] as const,
+  attendanceTeam: ["attendance", "team"] as const,
+  attendanceSettings: ["attendance", "settings"] as const,
+};
+

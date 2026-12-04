@@ -88,13 +88,25 @@ Seluruh endpoint berada di bawah prefix `/api/v1`.
 | `GET` / `POST` | `/api/v1/finance/expenses` | `FINANCE.view` / `FINANCE.create` | Daftar & catat biaya operasional |
 | `PATCH` / `DELETE` | `/api/v1/finance/expenses/:id` | `FINANCE.edit` / `FINANCE.delete` | Ubah & hapus biaya |
 | `GET` | `/api/v1/finance/cashflow` | `FINANCE.view` | Ringkasan arus kas & daftar piutang beserta umur tagihan (hari) |
-| `GET` | `/api/v1/reports/financial` | `Owner` | Laporan keuangan bulanan (`?month=YYYY-MM&format=json\|pdf\|excel`) |
+| `GET` | `/api/v1/reports/financial` | `Owner`, `Manager/SDM` | Laporan keuangan bulanan (`?month=YYYY-MM&format=json\|pdf\|excel`) |
 
 ## 6. Human Resources (HR)
 
 | Method | Endpoint | Izin / Guard | Keterangan |
 |---|---|---|---|
 | `GET` | `/api/v1/hr/employees` | `HR.view` | Data pekerja (`base_salary` disembunyikan otomatis bagi non-Owner; Pegawai & Anak PKL **403**) |
+| `POST` | `/api/v1/hr/employees` | `Owner`, `Manager/SDM` | Tambah pekerja baru (delegasi terbatas untuk `Manager/SDM`, `base_salary` dipaksa `0.00`) |
 | `PATCH` | `/api/v1/hr/employees/:id` | `HR.edit` | Edit field non-sensitif (`full_name`, `phone`, `employment_type`, `pay_scheme`) |
 | `GET` / `POST` | `/api/v1/hr/payrolls` | `Owner` | Riwayat & input payroll (`net_amount = gross_amount - kasbon_deduction`) |
 | `DELETE` | `/api/v1/hr/payrolls/:id` | `Owner` | Hapus catatan payroll |
+
+## 7. Absensi Kehadiran (Attendance)
+
+| Method | Endpoint | Izin / Guard | Keterangan |
+|---|---|---|---|
+| `GET` | `/api/v1/attendances/me` | Semua Role Aktif | Status hari ini (`today`), pengaturan aktif, riwayat pribadi, dan `summary` |
+| `POST` | `/api/v1/attendances/clock-in` | Semua Role Aktif | Catat absen masuk berbasis waktu server WIB + GPS non-blocking |
+| `POST` | `/api/v1/attendances/clock-out` | Semua Role Aktif | Catat absen pulang berbasis waktu server WIB + hitung `is_early_leave` |
+| `GET` | `/api/v1/attendances` | `Owner`, `Manager/SDM` | Rekap kehadiran seluruh tim + filter bulan/tanggal/status/search |
+| `POST` | `/api/v1/attendances/manual` | `Owner`, `Manager/SDM` | Catat/ubah status `Izin`, `Sakit`, `Hadir`, `Terlambat`, atau `Alpa` secara manual |
+| `GET` / `PATCH` | `/api/v1/attendances/settings` | `GET`: Semua Aktif / `PATCH`: `Owner`, `Manager/SDM` | Baca & ubah jam kerja, toleransi ±30 menit, titik lokasi, dan radius |
