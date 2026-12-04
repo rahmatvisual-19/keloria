@@ -769,7 +769,7 @@ Modul **Finance & Accounting** mengelola pencatatan keuangan operasional dan pel
 | `term_type` | `Enum(PaymentTermType)` | `DP 50%`, `Pelunasan`, `Bayar Penuh` | Termin pembayaran |
 | `amount_paid` | `Decimal(12,2)` | NOT NULL | Nominal diverifikasi |
 | `payment_method` | `VarChar(60)` | Nullable | Metode (`Transfer BCA`, `Transfer Mandiri`, `QRIS`, `Tunai`, dll.) |
-| `proof_file_path` | `VarChar(255)` | Nullable | Path internal berkas bukti bayar (di luar `public/`) |
+| `proof_file_path` | `VarChar(255)` | Nullable | Key objek Supabase Storage (`proofs/<uuid>.<ext>`) atau nama file lokal |
 | `proof_note` | `VarChar(500)` | Nullable | Catatan mutasi / verifikasi |
 
 #### 3.3 Tabel `expenses`
@@ -825,7 +825,7 @@ Halaman utama: `/finance` (`app/finance/page.tsx`).
 |---|---|---|
 | `FR-FIN-01` | Verifikasi Pembayaran & Guard Nominal | Nominal `amount_paid` wajib `> 0` dan tidak boleh melebihi `remaining_amount` (`total_billed - already_paid`). Mendukung pembayaran penuh maupun parsial hingga lunas. |
 | `FR-FIN-02` | Transisi Otomatis Status Invoice & Order | Saat total bayar memenuhi `total_billed`:<br>- `DP_50` → invoice `DP_Terbayar`, order `Menunggu_Pembayaran → DP_Lunas` (membuka Kalkulator BOM & Produksi di SCM) + catat `order_status_logs`.<br>- `PELUNASAN` → invoice `Lunas` (membuka guard status `Dikirim` di SCM).<br>- `FULL` (B2C) → invoice `Lunas`, order `Menunggu_Pembayaran → Packing` otomatis. |
-| `FR-FIN-03` | Unggah & Unduh Bukti Bayar Aman | File bukti transfer divalidasi ekstensi & MIME (`.jpg`, `.jpeg`, `.png`, `.pdf`) dan ukuran maksimal **2 MB**. Disimpan di luar folder `public/` dengan nama file acak (`UPLOAD_DIR`) dan hanya dapat diunduh lewat endpoint terautentikasi (`FINANCE.view`). |
+| `FR-FIN-03` | Unggah & Unduh Bukti Bayar Aman | File bukti transfer divalidasi ekstensi & MIME (`.jpg`, `.jpeg`, `.png`, `.pdf`) dan ukuran maksimal **2 MB**. Disimpan ke private bucket **Supabase Storage** (`STORAGE_DRIVER="supabase"`, key `proofs/<uuid>.<ext>`, dengan opsi fallback disk lokal `UPLOAD_DIR`) dan hanya dapat diunduh lewat endpoint terautentikasi (`FINANCE.view`). |
 | `FR-FIN-04` | Cetak PDF Invoice Resmi | Menghasilkan dokumen PDF invoice resmi UMKM Keloria lengkap dengan nomor invoice, detail pelanggan, rincian item order, ongkir, status bayar, dan riwayat pembayaran. |
 | `FR-FIN-05` | Pencatatan & Manajemen Biaya | Staf berwenang (`FINANCE.create`/`edit`/`delete`) dapat mencatat, mengubah, dan menghapus biaya manual. Biaya dengan `po_id` berasal otomatis dari penerimaan PO SCM. |
 | `FR-FIN-06` | Ringkasan Arus Kas & Umur Piutang | Menghitung total kas masuk, kas keluar (biaya + payroll), saldo kas bersih, serta daftar piutang belum lunas beserta umur tagihan (hari sejak `issued_date`). |
@@ -1129,7 +1129,7 @@ Halaman utama: `/absensi` (`app/absensi/page.tsx`).
 
 | Area | Kondisi Saat Ini | Rekomendasi Tindak Lanjut |
 |---|---|---|
-| **Dokumentasi `API.md`, `ERD.md`, dan `UAT_SCENARIOS.md`** | Modul Absensi sudah lengkap di Prisma (`attendances`, `attendance_settings`), backend (`/api/v1/attendances/**`), unit test, dan UI (`/absensi`), tetapi **belum didokumentasikan** di `API.md`, `docs/ERD.md`, maupun `docs/UAT_SCENARIOS.md`. | Perbarui `API.md` (tambah Bagian 7 Absensi), `docs/ERD.md` (perbarui dari 20 menjadi 22 tabel), dan tambahkan skenario UAT Absensi (UAT-12 s.d. UAT-14). |
+| **Dokumentasi `API.md`** | Modul Absensi sudah lengkap di Prisma (`attendances`, `attendance_settings`), backend (`/api/v1/attendances/**`), unit test, UI (`/absensi`), serta `docs/ERD.md`, `docs/USER_MANUAL.md`, dan `docs/UAT_SCENARIOS.md`, namun **belum didokumentasikan** di `API.md` root. | Perbarui `API.md` (tambah Bagian 7 Absensi dan `POST /api/v1/hr/employees`). |
 | **Daftar Pegawai pada Modal Manual saat Live Mode** | Pada `app/absensi/page.tsx`, dropdown pegawai di modal *Catat Izin/Sakit* masih mengambil daftar `users` dari `AppStoreProvider` (mock) meskipun sedang dalam `liveMode`. | Saat `liveMode === true`, ambil daftar pegawai aktif dari `/api/v1/hr/employees` (atau `/api/v1/users`) agar `user_id` sinkron dengan database produksi. |
 | **Rekap Kartu Ringkasan Tim & Ekspor** | Tab *Rekap Kehadiran Tim* sudah menampilkan tabel & filter, namun belum menampilkan kartu ringkasan total `summary` dari API (`Hadir/Terlambat/Izin/Sakit/Alpa`) maupun tombol ekspor rekap bulanan. | Tampilkan 5 kartu ringkasan kehadiran tim di atas tabel (menggunakan `summary` yang sudah dikembalikan `GET /api/v1/attendances`) dan pertimbangkan ekspor Excel/CSV bulanan untuk bahan perhitungan payroll. |
 | **Status `Alpa` pada Ringkasan Pribadi** | Kartu *Ringkasan Bulan* di tab *Absensi Saya* menampilkan 4 kotak (`Hadir`, `Terlambat`, `Izin / Sakit`, `Total Hari`), belum menampilkan angka `Alpa` secara eksplisit. | Tambahkan metrik `Alpa` pada kartu *Ringkasan Bulan* agar seluruh 5 nilai enum `AttendanceStatus` terwakili jelas. |
@@ -1151,5 +1151,5 @@ Dari audit menyeluruh repo saat ini, berikut rangkuman gap utama yang perlu dise
    - Tabel `activity_logs` (audit trail lintas modul di `/users` tab Log Aktivitas & Sesi).
    - Kolom `start_date` dan `end_date` pada `users` (tampil & diedit pada `/hr` dan `EmployeeFormModal`).
 4. **Dokumentasi yang Tertinggal dari Implementasi:**
-   - `API.md` dan `docs/ERD.md` belum mencantumkan modul **Absensi** (`attendances`, `attendance_settings`, serta 6 endpoint `/api/v1/attendances/**`) maupun `POST /api/v1/hr/employees`.
-   - Password seed di `prisma/seed.ts` (`owner123`, `manager123`, `pegawai123`, `magangpkl123`) berbeda dari password contoh di UI `/login` dan `USER_MANUAL.md` (`Kelo#12345`).
+   - `API.md` di root belum mencantumkan modul **Absensi** (6 endpoint `/api/v1/attendances/**`) maupun `POST /api/v1/hr/employees` (seluruh dokumen di `docs/` sudah diselaraskan).
+   - Password seed di `prisma/seed.ts` (`owner123`, `manager123`, `pegawai123`, `magangpkl123`) berbeda dari password pratinjau mock di UI `/login` (`Kelo#12345`).
