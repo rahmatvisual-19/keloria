@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getEnv } from "./env";
-import { BadRequestError, NotFoundError } from "./errors";
+import { AppError, BadRequestError, NotFoundError } from "./errors";
 
 export const MAX_PROOF_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -48,6 +48,43 @@ export function validateProofFileMeta(file: ProofFileValidationInput): string {
   return ext;
 }
 
+export function normalizeStorageKey(storedKey: string): string {
+  const cleaned = storedKey.replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!cleaned || cleaned.includes("..")) {
+    throw new BadRequestError("Kunci berkas penyimpanan tidak valid.");
+  }
+  return cleaned;
+}
+
+function encodeObjectPath(key: string): string {
+  return normalizeStorageKey(key)
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+function assertSupabaseStorageConfig() {
+  const { supabaseUrl, supabaseServiceRoleKey, supabaseStorageBucket } = getEnv();
+  if (!supabaseUrl || !supabaseServiceRoleKey || !supabaseStorageBucket) {
+    throw new AppError(
+      "Konfigurasi Supabase Storage belum lengkap (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET).",
+      500,
+      "STORAGE_NOT_CONFIGURED",
+    );
+  }
+  return { supabaseUrl, supabaseServiceRoleKey, supabaseStorageBucket };
+}
+
+function buildSupabaseAuthHeaders(serviceRoleKey: string): Record<string, string> {
+  if (serviceRoleKey.startsWith("sb_secret_") || serviceRoleKey.startsWith("sb_publishable_")) {
+    return { apikey: serviceRoleKey };
+  }
+  return {
+    Authorization: `Bearer ${serviceRoleKey}`,
+    apikey: serviceRoleKey,
+  };
+}
+
 function resolveSafeUploadPath(storedKey: string): string {
   const { uploadDir } = getEnv();
   const baseDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), uploadDir);
@@ -60,10 +97,88 @@ function resolveSafeUploadPath(storedKey: string): string {
   return fullPath;
 }
 
+async function saveToSupabaseStorage(
+  objectKey: string,
+  buffer: Buffer,
+  contentType: string,
+): Promise<string> {
+  const { supabaseUrl, supabaseServiceRoleKey, supabaseStorageBucket } =
+    assertSupabaseStorageConfig();
+
+  const endpoint = `${supabaseUrl}/storage/v1/object/${encodeURIComponent(supabaseStorageBucket)}/${encodeObjectPath(objectKey)}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      ...buildSupabaseAuthHeaders(supabaseServiceRoleKey),
+      "Content-Type": contentType,
+      "x-upsert": "false",
+    },
+    body: new Uint8Array(buffer),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    if (errText.toLowerCase().includes("bucket") && errText.toLowerCase().includes("not found")) {
+      throw new AppError(
+        `Bucket Supabase Storage '${supabaseStorageBucket}' belum dibuat. Buat private bucket tersebut di Supabase Dashboard → Storage.`,
+        500,
+        "STORAGE_BUCKET_NOT_FOUND",
+      );
+    }
+    throw new AppError(
+      `Gagal mengunggah bukti pembayaran ke Supabase Storage (${response.status}).`,
+      502,
+      "STORAGE_UPLOAD_FAILED",
+    );
+  }
+
+  return objectKey;
+}
+
+async function readFromSupabaseStorage(storedKey: string): Promise<{
+  buffer: Buffer;
+  contentType: string;
+  filename: string;
+}> {
+  const { supabaseUrl, supabaseServiceRoleKey, supabaseStorageBucket } =
+    assertSupabaseStorageConfig();
+
+  const cleanKey = normalizeStorageKey(storedKey);
+  const endpoint = `${supabaseUrl}/storage/v1/object/authenticated/${encodeURIComponent(supabaseStorageBucket)}/${encodeObjectPath(cleanKey)}`;
+
+  const response = await fetch(endpoint, {
+    method: "GET",
+    headers: buildSupabaseAuthHeaders(supabaseServiceRoleKey),
+    cache: "no-store",
+  });
+
+  if (response.status === 404 || response.status === 400) {
+    throw new NotFoundError("Berkas bukti pembayaran tidak ditemukan di Supabase Storage.");
+  }
+
+  if (!response.ok) {
+    throw new AppError(
+      `Gagal membaca berkas dari Supabase Storage (${response.status}).`,
+      502,
+      "STORAGE_READ_FAILED",
+    );
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  const filename = path.posix.basename(cleanKey);
+  const ext = path.extname(filename).toLowerCase();
+  const contentType =
+    response.headers.get("content-type") || EXT_TO_MIME[ext] || "application/octet-stream";
+
+  return {
+    buffer: Buffer.from(arrayBuffer),
+    contentType,
+    filename,
+  };
+}
+
 /**
- * Menyimpan bukti pembayaran ke disk lokal di luar folder `public` dengan nama acak.
- * Catatan deployment: bila deploy ke serverless (Vercel/Lambda), ganti driver ini ke
- * Supabase Storage atau Vercel Blob karena disk lokal tidak persisten.
+ * Menyimpan bukti pembayaran ke Supabase Storage (private bucket) atau disk lokal (fallback).
  */
 export async function saveProofFile(file: File): Promise<string> {
   const ext = validateProofFileMeta({
@@ -72,16 +187,20 @@ export async function saveProofFile(file: File): Promise<string> {
     size: file.size,
   });
 
-  const { uploadDir } = getEnv();
-  const baseDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), uploadDir);
-  await fs.mkdir(baseDir, { recursive: true });
-
-  const randomName = `${crypto.randomUUID()}${ext}`;
-  const fullPath = path.resolve(/*turbopackIgnore: true*/ baseDir, randomName);
   const buffer = Buffer.from(await file.arrayBuffer());
-  await fs.writeFile(fullPath, buffer);
+  const { storageDriver, uploadDir } = getEnv();
+  const randomName = `${crypto.randomUUID()}${ext}`;
 
-  return randomName;
+  if (storageDriver === "local") {
+    const baseDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), uploadDir);
+    await fs.mkdir(baseDir, { recursive: true });
+    const fullPath = path.resolve(/*turbopackIgnore: true*/ baseDir, randomName);
+    await fs.writeFile(fullPath, buffer);
+    return randomName;
+  }
+
+  const objectKey = `proofs/${randomName}`;
+  return saveToSupabaseStorage(objectKey, buffer, file.type);
 }
 
 /**
@@ -92,14 +211,20 @@ export async function readProofFile(storedKey: string): Promise<{
   contentType: string;
   filename: string;
 }> {
-  const fullPath = resolveSafeUploadPath(storedKey);
-  try {
-    const buffer = await fs.readFile(fullPath);
-    const filename = path.basename(fullPath);
-    const ext = path.extname(filename).toLowerCase();
-    const contentType = EXT_TO_MIME[ext] ?? "application/octet-stream";
-    return { buffer, contentType, filename };
-  } catch {
-    throw new NotFoundError("Berkas bukti pembayaran tidak ditemukan di penyimpanan.");
+  const { storageDriver } = getEnv();
+
+  if (storageDriver === "local") {
+    const fullPath = resolveSafeUploadPath(storedKey);
+    try {
+      const buffer = await fs.readFile(fullPath);
+      const filename = path.basename(fullPath);
+      const ext = path.extname(filename).toLowerCase();
+      const contentType = EXT_TO_MIME[ext] ?? "application/octet-stream";
+      return { buffer, contentType, filename };
+    } catch {
+      throw new NotFoundError("Berkas bukti pembayaran tidak ditemukan di penyimpanan.");
+    }
   }
+
+  return readFromSupabaseStorage(storedKey);
 }

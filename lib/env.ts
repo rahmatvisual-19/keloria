@@ -31,8 +31,11 @@ export function getEnv() {
     cookieName: process.env.COOKIE_NAME ?? "kelo_session",
     cookieSameSite,
     clientOrigin,
-    storageDriver: process.env.STORAGE_DRIVER ?? "local",
+    storageDriver: (process.env.STORAGE_DRIVER ?? "supabase").toLowerCase(),
     uploadDir: process.env.UPLOAD_DIR ?? "./storage/uploads",
+    supabaseUrl: (process.env.SUPABASE_URL ?? "").replace(/\/+$/, ""),
+    supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+    supabaseStorageBucket: process.env.SUPABASE_STORAGE_BUCKET ?? "payment-proofs",
     logLevel: process.env.LOG_LEVEL ?? (isProd ? "info" : "debug"),
   };
 }
