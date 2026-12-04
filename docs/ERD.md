@@ -1,13 +1,16 @@
 # Entity Relationship Diagram (ERD) — Kelo-ERP
 
-Diagram berikut merangkum **22 tabel** dalam `prisma/schema.prisma` untuk UMKM Keloria (termasuk Modul 07 Absensi Kehadiran).
+Diagram berikut merangkum **24 tabel** dalam `prisma/schema.prisma` untuk UMKM Keloria (termasuk Modul 07 Absensi Kehadiran, `user_permissions`, dan `activity_logs`).
 
 ```mermaid
 erDiagram
     roles ||--o{ users : "memiliki"
     roles ||--o{ role_permissions : "mengatur"
     modules ||--o{ role_permissions : "dicakup"
+    users ||--o{ user_permissions : "izin khusus"
+    modules ||--o{ user_permissions : "di-override"
     users ||--o{ session_logs : "login"
+    users ||--o{ activity_logs : "audit aktivitas"
     users ||--o{ payrolls : "menerima / mencatat"
     users ||--o{ attendances : "absensi harian / dicatat manual"
 
@@ -51,9 +54,9 @@ erDiagram
     }
 ```
 
-## Pengelompokan 22 Tabel per Modul
+## Pengelompokan 24 Tabel per Modul
 
-1. **Akses & RBAC (5 tabel):** `roles`, `modules`, `role_permissions`, `users`, `session_logs`.
+1. **Akses, RBAC & Audit (7 tabel):** `roles`, `modules`, `role_permissions`, `user_permissions`, `users` (dilengkapi `start_date` & `end_date`), `session_logs`, `activity_logs`.
 2. **Human Resources (1 tabel):** `payrolls` (berelasi ke `users` sebagai penerima & pencatat).
 3. **Absensi Kehadiran (2 tabel):** `attendances` (`UNIQUE(user_id, attendance_date)`), `attendance_settings` (singleton konfigurasi jam kerja, toleransi ±30 menit, dan titik koordinat kantor).
 4. **Sales & Marketing (5 tabel):** `customers`, `products`, `orders`, `order_items`, `order_status_logs`.

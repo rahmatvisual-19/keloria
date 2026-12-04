@@ -136,6 +136,7 @@ model Module {
   module_code      String           @unique @db.VarChar(30)
   module_name      String           @db.VarChar(100)
   role_permissions RolePermission[]
+  user_permissions UserPermission[]
 
   @@map("modules")
 }
@@ -166,6 +167,8 @@ model User {
   employment_type EmploymentType
   pay_scheme      PayScheme
   base_salary     Decimal        @default(0) @db.Decimal(12, 2)
+  start_date      DateTime?      @db.Date
+  end_date        DateTime?      @db.Date
   username        String         @unique @db.VarChar(60)
   password_hash   String         @db.VarChar(255)
   status          UserStatus     @default(Aktif)
@@ -174,7 +177,9 @@ model User {
   updated_at      DateTime       @updatedAt
 
   role                Role             @relation(fields: [role_id], references: [role_id], onDelete: Restrict)
+  user_permissions    UserPermission[]
   session_logs        SessionLog[]
+  activity_logs       ActivityLog[]
   payrolls_received   Payroll[]        @relation("PayrollEmployee")
   payrolls_recorded   Payroll[]        @relation("PayrollRecorder")
   orders_created      Order[]
@@ -188,6 +193,46 @@ model User {
   @@index([role_id])
   @@index([status])
   @@map("users")
+}
+
+model UserPermission {
+  user_permission_id Int      @id @default(autoincrement())
+  user_id            Int
+  module_id          Int
+  can_view           Boolean?
+  can_create         Boolean?
+  can_edit           Boolean?
+  can_delete         Boolean?
+  created_at         DateTime @default(now())
+  updated_at         DateTime @updatedAt
+
+  user   User   @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  module Module @relation(fields: [module_id], references: [module_id], onDelete: Restrict)
+
+  @@unique([user_id, module_id])
+  @@index([user_id])
+  @@index([module_id])
+  @@map("user_permissions")
+}
+
+model ActivityLog {
+  log_id      Int      @id @default(autoincrement())
+  user_id     Int?
+  actor_name  String   @db.VarChar(120)
+  actor_role  String   @db.VarChar(50)
+  module_code String   @db.VarChar(30)
+  action      String   @db.VarChar(30)
+  entity_ref  String   @db.VarChar(60)
+  description String   @db.VarChar(500)
+  created_at  DateTime @default(now())
+
+  actor User? @relation(fields: [user_id], references: [user_id], onDelete: Restrict)
+
+  @@index([user_id])
+  @@index([module_code])
+  @@index([action])
+  @@index([created_at])
+  @@map("activity_logs")
 }
 
 model SessionLog {

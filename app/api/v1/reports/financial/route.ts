@@ -8,7 +8,7 @@ import { getMonthlyFinancialReportService } from "@/modules/finance/service";
 
 /**
  * GET /api/v1/reports/financial?month=2026-11&format=json|pdf|excel
- * Owner-only hard guard.
+ * Dapat diakses oleh Owner & Manager/SDM.
  */
 export const GET = withAuth(
   async (request) => {
@@ -40,5 +40,5 @@ export const GET = withAuth(
 
     return ok(report, `Laporan keuangan periode ${report.period} berhasil dimuat.`);
   },
-  { roles: ["Owner"] },
+  { roles: ["Owner", "Manager/SDM"] },
 );

@@ -51,15 +51,16 @@ describe("Matriks RBAC 4 Role (lib/rbac.ts)", () => {
     );
   });
 
-  it("Anak PKL fokus pada SALES & SCM saja; secara default 403 pada FINANCE dan HR", () => {
+  it("Anak PKL fokus pada SALES & SCM, boleh lihat Finance (view-only), dan 403 pada mutasi Finance serta seluruh HR", () => {
     const pkl = makeUser("Anak PKL");
     expect(() => assertAccess(pkl, { permission: ["SALES", "create"] })).not.toThrow();
     expect(() => assertAccess(pkl, { permission: ["SCM", "edit"] })).not.toThrow();
+    expect(() => assertAccess(pkl, { permission: ["FINANCE", "view"] })).not.toThrow();
 
-    // Default Anak PKL tidak punya akses Finance maupun HR (kecuali lewat user_permissions)
-    expect(() => assertAccess(pkl, { permission: ["FINANCE", "view"] })).toThrow(ForbiddenError);
-    expect(() => assertAccess(pkl, { permission: ["FINANCE", "edit"] })).toThrow(ForbiddenError);
+    // Anak PKL dilarang verifikasi/buat/hapus di Finance maupun akses HR (kecuali via user_permissions)
     expect(() => assertAccess(pkl, { permission: ["FINANCE", "create"] })).toThrow(ForbiddenError);
+    expect(() => assertAccess(pkl, { permission: ["FINANCE", "edit"] })).toThrow(ForbiddenError);
+    expect(() => assertAccess(pkl, { permission: ["FINANCE", "delete"] })).toThrow(ForbiddenError);
     expect(() => assertAccess(pkl, { permission: ["HR", "view"] })).toThrow(ForbiddenError);
   });
 

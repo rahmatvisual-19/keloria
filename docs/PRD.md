@@ -2,7 +2,7 @@
 
 Dokumen ini merupakan **PRD terpadu seluruh modul** untuk sistem **Kelo-ERP** milik **UMKM Keloria (PT Keloria Moringa Jaya)** yang disusun berdasarkan observasi langsung terhadap:
 
-1. **Skema Basis Data Aktif:** `prisma/schema.prisma` (22 tabel PostgreSQL) dan `prisma/seed.ts` (serta catatan perbandingan dengan skema awal `kelo_erp_schema.sql`).
+1. **Skema Basis Data Aktif:** `prisma/schema.prisma` (24 tabel PostgreSQL) dan `prisma/seed.ts` (serta catatan perbandingan dengan skema awal `kelo_erp_schema.sql`).
 2. **Tampilan Antarmuka Saat Ini:** Halaman App Router di `app/**/page.tsx`, tata letak `components/layouts/AppLayout.tsx`, komponen form bersama (`components/ui/EmployeeFormModal.tsx`), dan state `components/providers/AppStoreProvider.tsx`.
 3. **Aturan Bisnis & API Backend:** Route Handlers `app/api/v1/**/route.ts`, service & rules di `modules/**`, guard `lib/withAuth.ts`, `lib/rbac.ts`, dan `proxy.ts`.
 
@@ -12,7 +12,7 @@ Dokumen ini merupakan **PRD terpadu seluruh modul** untuk sistem **Kelo-ERP** mi
 
 - [1. Ringkasan Sistem & Daftar Modul](#1-ringkasan-sistem--daftar-modul)
 - [2. Arsitektur & Konvensi Sistem](#2-arsitektur--konvensi-sistem)
-- [3. Pemetaan 22 Tabel Database ke Modul](#3-pemetaan-22-tabel-database-ke-modul)
+- [3. Pemetaan 24 Tabel Database ke Modul](#3-pemetaan-24-tabel-database-ke-modul)
 - [4. Alur Bisnis Inti Lintas Modul](#4-alur-bisnis-inti-lintas-modul)
 - [Modul 01 — Autentikasi, Manajemen Pengguna & Hak Akses (Auth, Users & RBAC)](#modul-01--autentikasi-manajemen-pengguna--hak-akses-auth-users--rbac)
 - [Modul 02 — Dasbor Utama & Panduan Operasional (Dashboard & Onboarding)](#modul-02--dasbor-utama--panduan-operasional-dashboard--onboarding)
@@ -49,11 +49,11 @@ Dokumen ini merupakan **PRD terpadu seluruh modul** untuk sistem **Kelo-ERP** mi
 
 ---
 
-## 3. Pemetaan 22 Tabel Database ke Modul
+## 3. Pemetaan 24 Tabel Database ke Modul
 
 | Kelompok | Tabel (`prisma/schema.prisma`) | Modul Pemilik | Keterangan Relasi Lintas Modul |
 |---|---|---|---|
-| **Akses & RBAC** | `roles`, `modules`, `role_permissions`, `users`, `session_logs` | Modul 01 | `users` direferensikan oleh seluruh modul sebagai aktor/pekerja |
+| **Akses, RBAC & Audit** | `roles`, `modules`, `role_permissions`, `user_permissions`, `users`, `session_logs`, `activity_logs` | Modul 01 | `users` direferensikan oleh seluruh modul sebagai aktor/pekerja |
 | **Sales & Marketing** | `customers`, `products`, `orders`, `order_items`, `order_status_logs` | Modul 03 | Membuat `invoices` otomatis; status `orders` dilanjutkan oleh SCM & Finance |
 | **Supply Chain (SCM)** | `materials`, `product_bom`, `suppliers`, `purchase_orders`, `purchase_order_items` | Modul 04 | `product_bom` terhubung ke `products`; `purchase_orders` memicu `expenses` otomatis saat `Diterima` |
 | **Finance & Accounting** | `invoices`, `invoice_payments`, `expenses` | Modul 05 | `invoice_payments` memicu transisi `orders` (`DP_Lunas` / `Packing` / izin `Dikirim`); laporan membaca `payrolls` |
@@ -105,9 +105,9 @@ Modul ini menjadi fondasi keamanan dan tata kelola akses seluruh sistem **Kelo-E
 | Role | SALES (V/C/E/D) | SCM (V/C/E/D) | FINANCE (V/C/E/D) | HR (V/C/E/D) |
 |---|---|---|---|---|
 | **Owner** *(Terkunci)* | V, C, E, D | V, C, E, D | V, C, E, D | V, C, E, D |
-| **Manager/SDM** | V, C, E | V, C, E | V, C, E | V, E *(UI: V, C, E)* |
+| **Manager/SDM** | V, C, E | V, C, E | V, C, E | V, C, E *(selaras seed & UI; `base_salary` dipaksa 0)* |
 | **Pegawai** | V, C, E | V, C, E | V, C, E | — |
-| **Anak PKL** | V, C, E | V, C, E | Seed: V / UI: — | — |
+| **Anak PKL** | V, C, E | V, C, E | V *(view-only, selaras seed & UI)* | — |
 
 ---
 
@@ -145,7 +145,8 @@ Modul ini menjadi fondasi keamanan dan tata kelola akses seluruh sistem **Kelo-E
 | `phone` | `VarChar(30)` | Nullable | Nomor telepon |
 | `employment_type` | `Enum(EmploymentType)` | `Tetap`, `PKL` | Status kepegawaian |
 | `pay_scheme` | `Enum(PayScheme)` | `Bulanan`, `Mingguan` | Skema penggajian |
-| `base_salary` | `Decimal(12,2)` | Default `0` | Gaji pokok (sensitif) |
+| `base_salary` | `Decimal(12,2)` | Default `0` | Gaji pokok (sensitif, Owner-only) |
+| `start_date` / `end_date` | `Date` (`@db.Date`) | Nullable | Tanggal mulai kerja & selesai kontrak/magang PKL |
 | `username` | `VarChar(60)` | UNIQUE, NOT NULL | Username login |
 | `password_hash` | `VarChar(255)` | NOT NULL | Hash bcrypt (cost ≥ 10), tidak pernah dikembalikan API |
 | `status` | `Enum(UserStatus)` | `Aktif`, `Nonaktif` (Default `Aktif`), Indexed | Soft-delete akun |
@@ -160,6 +161,10 @@ Modul ini menjadi fondasi keamanan dan tata kelola akses seluruh sistem **Kelo-E
 | `login_at` | `DateTime` | Default now, Indexed | Waktu login |
 | `logout_at` | `DateTime` | Nullable | Waktu logout / pemutusan paksa |
 | `status` | `Enum(SessionStatus)` | `Aktif`, `Logout`, `Kedaluwarsa`, Indexed | Status sesi untuk validasi real-time |
+
+#### 3.6 Tabel `user_permissions` & `activity_logs`
+- **`user_permissions`:** `user_permission_id` (PK), `user_id` (FK `users`, `Cascade`), `module_id` (FK `modules`, `Restrict`), `can_view` / `can_create` / `can_edit` / `can_delete` (`Boolean?`, nullable = warisi role), `UNIQUE(user_id, module_id)`.
+- **`activity_logs`:** `log_id` (PK), `user_id` (FK `users`, nullable), `actor_name`, `actor_role`, `module_code`, `action`, `entity_ref`, `description`, `created_at`.
 
 ---
 
@@ -253,9 +258,9 @@ Modul ini menjadi fondasi keamanan dan tata kelola akses seluruh sistem **Kelo-E
 | Area | Kondisi UI Saat Ini | Kondisi DB / Backend Saat Ini | Rekomendasi Tindak Lanjut |
 |---|---|---|---|
 | **Integrasi Auth & Users** | `/login` dan `/users` memakai `AppStoreProvider` (mock) dengan password hardcoded `Kelo#12345` + *Role Switcher* simulasi. | Backend `/api/v1/auth/*` dan `/api/v1/users/*` sudah siap dengan Prisma + bcrypt; seed memakai `owner123`, `manager123`, `pegawai123`, `magangpkl123`. | Hubungkan `/login` & `/users` ke `lib/api/hooks.ts`; samakan dokumentasi password seed; sembunyikan *Role Switcher* & *Quick Login* lewat flag `NODE_ENV !== "production"`. |
-| **Tabel `user_permissions`** | Tab *Hak Akses* memiliki panel penuh `user_permissions` (override per user). | Tidak ada tabel `user_permissions` di `prisma/schema.prisma` (hanya ada di skema lama `kelo_erp_schema.sql`), dan `lib/rbac.ts` belum menggabungkan override per user. | Tambahkan model `UserPermission` di `prisma/schema.prisma`, endpoint `GET/PATCH/DELETE /api/v1/users/:id/permissions`, dan gabungkan pada `withAuth`. |
-| **Tabel `activity_logs` & Endpoint Sesi** | Tab *Log Aktivitas & Sesi* menampilkan audit trail aksi semua modul + tabel `session_logs`. | Belum ada tabel `activity_logs` dan belum ada endpoint `GET /api/v1/activity-logs` atau `GET /api/v1/session-logs`. | Tambahkan tabel `activity_logs` (opsional fase berikutnya) dan endpoint read-only Owner untuk `session_logs` & `activity_logs`. |
-| **Default RBAC `Anak PKL` & `Manager/SDM`** | `lib/types/domain.ts`: `Anak PKL` `FINANCE.view = false`, `Manager/SDM` `HR.create = true`. | `prisma/seed.ts`: `Anak PKL` `FINANCE.view = true`, `Manager/SDM` `HR.create = false`. | Putuskan 1 kebijakan baku bersama Owner lalu sinkronkan `prisma/seed.ts` dan `lib/types/domain.ts`. |
+| **Tabel `user_permissions`** | Tab *Hak Akses* memiliki panel penuh `user_permissions` (override per user). | Model `UserPermission` (`user_permissions`) sudah tersedia di `prisma/schema.prisma`, namun `lib/rbac.ts` & endpoint `/api/v1/users/:id/permissions` belum dihubungkan. | Implementasikan merge `user_permissions` di `lib/rbac.ts` + endpoint `GET/PATCH/DELETE /api/v1/users/:id/permissions` pada Fase 1. |
+| **Tabel `activity_logs` & Endpoint Sesi** | Tab *Log Aktivitas & Sesi* menampilkan audit trail aksi semua modul + tabel `session_logs`. | Model `ActivityLog` (`activity_logs`) & helper `lib/activity-log.ts` sudah tersedia, namun endpoint read-only dan pemanggilan di service belum dihubungkan. | Panggil `recordActivityLog()` di tiap service dan buat endpoint `GET` Owner-only untuk `session_logs` & `activity_logs`. |
+| **Default RBAC `Anak PKL` & `Manager/SDM`** | `lib/types/domain.ts`: `Anak PKL` `FINANCE.view = true` (view-only), `Manager/SDM` `HR.create = true`. | `prisma/seed.ts` & DB sudah diselaraskan (`Anak PKL` `FINANCE.view = true`, `Manager/SDM` `HR.create = true`). | Sudah selaras. |
 
 
 ---
@@ -275,7 +280,7 @@ Modul ini berfungsi sebagai **beranda operasional adaptif per role** (`/`) serta
 | **Owner** | Penuh (Mode Eksekutif) | Tampil | Tampil penuh (termasuk Laba Bersih) | **Tampil** (Owner-only) | Via sidebar | Penuh |
 | **Manager/SDM** | Penuh (Mode Manajerial) | Tampil | Total Nilai Pesanan & Piutang | Disembunyikan | Tampil (Sales, SCM, Finance, HR, Panduan) | Penuh |
 | **Pegawai** | Penuh (Mode Operasional) | Tampil | Tagihan Berjalan (tanpa Laba Bersih) | Disembunyikan | Tampil (Sales, SCM, Finance, Panduan) | Penuh |
-| **Anak PKL** | Penuh (Mode Operasional Non-Finansial) | Tampil | **Disembunyikan** bila `FINANCE.view = false` | Disembunyikan | Tampil (Sales, SCM, Panduan) | Penuh |
+| **Anak PKL** | Penuh (Mode Operasional) | Tampil | Tampil (view-only sesuai `FINANCE.view = true`; disembunyikan bila di-revoke) | Disembunyikan | Tampil (Sales, SCM, Finance, Absensi, Panduan) | Penuh |
 
 ---
 
@@ -739,9 +744,9 @@ Modul **Finance & Accounting** mengelola pencatatan keuangan operasional dan pel
 | Role | Lihat Invoice/Biaya/Arus Kas (`FINANCE.view`) | Catat Biaya (`FINANCE.create`) | Verifikasi Pembayaran & Edit Biaya (`FINANCE.edit`) | Hapus Biaya (`FINANCE.delete`) | Laporan Bulanan & Ekspor PDF/Excel |
 |---|---|---|---|---|---|
 | **Owner** | Ya | Ya | Ya | Ya | **Ya** |
-| **Manager/SDM** | Ya | Ya | Ya | Tidak | **Gap:** UI Ya / API `Owner`-only *(lihat §9)* |
+| **Manager/SDM** | Ya | Ya | Ya | Tidak | **Ya** *(selaras UI & API)* |
 | **Pegawai** | Ya | Ya | Ya | Tidak | 403 Forbidden |
-| **Anak PKL** | **Gap:** Seed Ya (View-Only) / UI Tidak | Tidak | **Ditolak (403)** | Tidak | 403 Forbidden |
+| **Anak PKL** | Ya (View-Only, selaras seed & UI) | Tidak | **Ditolak (403)** | Tidak | 403 Forbidden |
 
 ---
 
@@ -844,7 +849,7 @@ Halaman utama: `/finance` (`app/finance/page.tsx`).
 | `GET` / `POST` | `/api/v1/finance/expenses` | `FINANCE.view` / `FINANCE.create` | Daftar & catat biaya operasional |
 | `PATCH` / `DELETE` | `/api/v1/finance/expenses/:id` | `FINANCE.edit` / `FINANCE.delete` | Edit & hapus biaya |
 | `GET` | `/api/v1/finance/cashflow` | `FINANCE.view` | Ringkasan arus kas & daftar piutang beserta umur tagihan (hari) |
-| `GET` | `/api/v1/reports/financial` | `Owner` *(backend)* | Laporan bulanan `?month=YYYY-MM&format=json\|pdf\|excel` |
+| `GET` | `/api/v1/reports/financial` | `Owner`, `Manager/SDM` | Laporan bulanan `?month=YYYY-MM&format=json\|pdf\|excel` |
 
 ---
 
@@ -868,7 +873,7 @@ Halaman utama: `/finance` (`app/finance/page.tsx`).
 
 | Area | Kondisi UI Saat Ini | Kondisi DB / Backend Saat Ini | Rekomendasi Tindak Lanjut |
 |---|---|---|---|
-| **Akses Laporan Bulanan untuk `Manager/SDM`** | Tab *Laporan Bulanan* di `app/finance/page.tsx` memakai guard `isManagerOrOwner` (terbuka untuk Owner & Manager/SDM). | `app/api/v1/reports/financial/route.ts` memasang hard guard `{ roles: ["Owner"] }` (Manager/SDM mendapat 403). | Konfirmasi ke Owner apakah Laporan Bulanan khusus `Owner` (sesuai UAT-07 & UAT-09) atau juga boleh untuk `Manager/SDM`, lalu samakan UI & API. |
+| **Akses Laporan Bulanan untuk `Manager/SDM`** | Tab *Laporan Bulanan* di `app/finance/page.tsx` dan `app/api/v1/reports/financial/route.ts` sama-sama mengizinkan `Owner` & `Manager/SDM`. | Sudah selaras. | Tidak ada perubahan guard tambahan. |
 | **Integrasi Live API & Unduhan File** | `app/finance/page.tsx` memakai `AppStoreProvider`; tombol *Unduh PDF Invoice*, *Unduh PDF Laporan*, dan *Unduh Excel* baru menampilkan toast info; belum ada tombol lihat/unduh bukti bayar. | Seluruh endpoint Finance, PDFKit (`invoice.ts`, `financial-report.ts`), ExcelJS (`financial-report.ts`), dan `/payments/:id/proof` sudah tersedia. | Sambungkan seluruh tab ke TanStack Query, kirim verifikasi via `FormData` (`multipart/form-data`), aktifkan unduhan PDF/Excel langsung, dan tampilkan tautan lihat bukti bayar. |
 | **Edit/Hapus Biaya & Pembayaran Parsial di UI** | Tab Biaya belum memiliki menu Edit/Hapus; Modal Verifikasi selalu melunasi 100% `total_billed` tanpa input nominal parsial. | Backend mendukung `PATCH/DELETE /api/v1/finance/expenses/:id` dan pembayaran bertahap (`amount_paid <= remaining`). | Tambahkan aksi Edit/Hapus pada tabel Biaya (sesuai `FINANCE.edit`/`delete`) dan input nominal `amount_paid` (default = sisa tagihan) pada Modal Verifikasi. |
 | **Kolom Umur Piutang & Filter Tanggal** | Daftar piutang di UI belum menampilkan umur tagihan (hari); tabel Invoice & Biaya belum punya filter status/kategori/tanggal. | Backend sudah menghitung umur piutang di `/cashflow` dan mendukung filter query di `/invoices` & `/expenses`. | Tampilkan badge umur piutang (hari) di tab Arus Kas dan tambahkan filter status invoice serta kategori biaya di UI. |
@@ -889,7 +894,7 @@ Modul **Human Resources (HR)** mengelola data kepegawaian tim UMKM Keloria (pega
 | Role | Lihat Daftar Pekerja (`HR.view`) | Tambah Pekerja (`HR.create`) | Edit Data Pekerja (`HR.edit`) | Lihat/Edit `base_salary` | Kelola Payroll & Kasbon |
 |---|---|---|---|---|---|
 | **Owner** | Ya (penuh) | Ya (semua 4 role) | Ya (semua field) | **Ya** | **Ya** (lihat, input, hapus) |
-| **Manager/SDM** | Ya | Delegasi terbatas (`Pegawai` & `Anak PKL` saja) | Field non-sensitif (`full_name`, `phone`, `employment_type`, `pay_scheme`) | **Gap:** UI Ya / API **Disembunyikan** *(lihat §9)* | **Gap:** UI Ya / API **403 Owner-only** *(lihat §9)* |
+| **Manager/SDM** | Ya | Delegasi terbatas (`Pegawai` & `Anak PKL` saja) | Field non-sensitif (`full_name`, `phone`, `employment_type`, `pay_scheme`, `start_date`, `end_date`) | **Owner-only** *(disembunyikan API)* | **403 Owner-only** *(kebijakan final; UI perlu dikunci `isOwner`)* |
 | **Pegawai** | **403 Forbidden** | 403 | 403 | 403 | 403 |
 | **Anak PKL** | **403 Forbidden** | 403 | 403 | 403 | 403 |
 
@@ -899,7 +904,7 @@ Modul **Human Resources (HR)** mengelola data kepegawaian tim UMKM Keloria (pega
 
 #### 3.1 Entitas Pekerja pada Tabel `users`
 Di `prisma/schema.prisma`, data pekerja disatukan dalam tabel `users` (tidak terpisah ke tabel `employees` seperti skema awal `kelo_erp_schema.sql`):
-- Kolom SDM utama: `user_id`, `role_id`, `full_name`, `phone`, `employment_type` (`Tetap` | `PKL`), `pay_scheme` (`Bulanan` | `Mingguan`), `base_salary` (`Decimal(12,2)`), `status` (`Aktif` | `Nonaktif`).
+- Kolom SDM utama: `user_id`, `role_id`, `full_name`, `phone`, `employment_type` (`Tetap` | `PKL`), `pay_scheme` (`Bulanan` | `Mingguan`), `base_salary` (`Decimal(12,2)`), `start_date` (`Date?`), `end_date` (`Date?`), `status` (`Aktif` | `Nonaktif`).
 
 #### 3.2 Tabel `payrolls`
 | Kolom | Tipe | Constraint | Keterangan |
@@ -989,8 +994,8 @@ Halaman utama: `/hr` (`app/hr/page.tsx`) + modal bersama `components/ui/Employee
 
 | Area | Kondisi UI Saat Ini | Kondisi DB / Backend Saat Ini | Rekomendasi Tindak Lanjut |
 |---|---|---|---|
-| **Kebijakan Gaji & Payroll untuk `Manager/SDM`** | `app/hr/page.tsx` memakai `isManagerOrOwner` sehingga `Manager/SDM` bisa melihat/mengubah `base_salary` dan mengelola tab *Penggajian & Kasbon*. | `app/api/v1/hr/payrolls/route.ts` (`{ roles: ["Owner"] }`) dan `modules/hr/rules.ts` (`sanitizeEmployeeForRole`, `resolveEmployeeCreationPolicy`) mengunci gaji & payroll **khusus Owner**. | Putuskan aturan bisnis final bersama Owner: jika gaji/payroll tetap *Owner-only* (sesuai UAT-09 & `API.md`), ubah guard UI di `/hr` dari `isManagerOrOwner` menjadi `isOwner`. |
-| **Kolom `start_date` & `end_date` Masa Kerja** | UI `/hr` dan `EmployeeFormModal.tsx` menampilkan dan menginput *Tanggal Mulai Kerja* (`start_date`) serta *Tanggal Selesai* (`end_date`) untuk kontrak/magang PKL. | Tabel `users` di `prisma/schema.prisma` **belum memiliki** kolom `start_date` dan `end_date`. | Tambahkan `start_date DateTime? @db.Date` dan `end_date DateTime? @db.Date` pada model `User` di `prisma/schema.prisma` serta skema Zod & service HR/Users. |
+| **Kebijakan Gaji & Payroll untuk `Manager/SDM`** | `app/hr/page.tsx` masih memakai `isManagerOrOwner` untuk melihat/mengubah `base_salary` dan tab *Penggajian & Kasbon*. | `app/api/v1/hr/payrolls/route.ts` (`{ roles: ["Owner"] }`) dan `modules/hr/rules.ts` mengunci gaji & payroll **khusus Owner** (keputusan final Owner). | Ubah guard UI gaji & payroll di `/hr` dan `EmployeeFormModal.tsx` dari `isManagerOrOwner` menjadi `isOwner` pada Fase 2D. |
+| **Kolom `start_date` & `end_date` Masa Kerja** | UI `/hr` dan `EmployeeFormModal.tsx` menampilkan dan menginput *Tanggal Mulai Kerja* (`start_date`) serta *Tanggal Selesai* (`end_date`) untuk kontrak/magang PKL. | Kolom `start_date` dan `end_date` sudah ditambahkan ke `User` di `prisma/schema.prisma`, tinggal dihubungkan ke skema Zod & service HR/Users. | Tambahkan field `start_date` & `end_date` pada `modules/{hr,users}/{schema,service}.ts` saat migrasi Fase 1 & 2D. |
 | **Hapus Payroll & Input Tanggal Bayar di UI** | Tabel riwayat payroll di UI belum memiliki tombol *Hapus* dan form payroll belum memiliki pemilih *Tanggal Pembayaran* (`payment_date`). | Backend sudah mendukung `DELETE /api/v1/hr/payrolls/:id` dan parameter `payment_date`. | Tambahkan tombol *Hapus* (dengan `ConfirmDialog`) pada tabel payroll dan input tanggal bayar di form payroll. |
 | **Integrasi Live API & Dokumentasi `API.md`** | `app/hr/page.tsx` masih memakai `AppStoreProvider`; `API.md` belum mencantumkan endpoint `POST /api/v1/hr/employees` yang sudah ada di kode. | Endpoint `POST /api/v1/hr/employees` sudah diimplementasikan dan siap dipakai. | Hubungkan `/hr` ke `lib/api/hooks.ts` dan perbarui `API.md` untuk mencantumkan `POST /api/v1/hr/employees`. |
 
@@ -1141,15 +1146,10 @@ Halaman utama: `/absensi` (`app/absensi/page.tsx`).
 
 Dari audit menyeluruh repo saat ini, berikut rangkuman gap utama yang perlu diselaraskan:
 
-1. **Integrasi Frontend ke Live API:** Saat ini baru halaman `/absensi` yang memanggil `/api/v1/attendances/*` dengan *fallback* ke `AppStoreProvider`. Halaman `/login`, `/`, `/sales`, `/scm`, `/finance`, `/hr`, dan `/users` masih menggunakan state *in-memory* (`AppStoreProvider` + `lib/mock/data.ts`), meskipun endpoint `/api/v1/**` dan TanStack Query hooks (`lib/api/hooks.ts`) sudah tersedia.
-2. **Perbedaan Kebijakan Izin `Manager/SDM` dan `Anak PKL` (UI vs Backend/Seed):**
-   - **Laporan Bulanan Finance:** UI (`/finance`) mengizinkan `Owner` & `Manager/SDM`, sedangkan backend (`GET /api/v1/reports/financial`) mengunci `Owner`-only.
-   - **Gaji Pokok & Payroll HR:** UI (`/hr`) mengizinkan `Owner` & `Manager/SDM` melihat/mengatur `base_salary` dan mengelola tab Payroll, sedangkan backend (`GET/POST /api/v1/hr/payrolls` dan `sanitizeEmployeeForRole`) mengunci `Owner`-only.
-   - **Default Matriks RBAC:** `prisma/seed.ts` memberi `Anak PKL` izin `FINANCE.view = true` dan `Manager/SDM` izin `HR.create = false`; sebaliknya `lib/types/domain.ts` (UI) memberi `Anak PKL` `FINANCE.view = false` dan `Manager/SDM` `HR.create = true`.
-3. **Entitas/Kolom yang Ada di UI namun Belum Ada di `prisma/schema.prisma`:**
-   - Tabel `user_permissions` (izin khusus per individu di `/users` tab RBAC — pernah ada di `kelo_erp_schema.sql`, belum di Prisma).
-   - Tabel `activity_logs` (audit trail lintas modul di `/users` tab Log Aktivitas & Sesi).
-   - Kolom `start_date` dan `end_date` pada `users` (tampil & diedit pada `/hr` dan `EmployeeFormModal`).
-4. **Dokumentasi yang Tertinggal dari Implementasi:**
-   - `API.md` di root belum mencantumkan modul **Absensi** (6 endpoint `/api/v1/attendances/**`) maupun `POST /api/v1/hr/employees` (seluruh dokumen di `docs/` sudah diselaraskan).
-   - Password seed di `prisma/seed.ts` (`owner123`, `manager123`, `pegawai123`, `magangpkl123`) berbeda dari password pratinjau mock di UI `/login` (`Kelo#12345`).
+1. **Integrasi Frontend ke Live API:** Saat ini baru halaman `/absensi` yang memanggil `/api/v1/attendances/*` dengan *fallback* ke `AppStoreProvider`. Halaman `/login`, `/`, `/sales`, `/scm`, `/finance`, `/hr`, dan `/users` masih menggunakan state *in-memory* (`AppStoreProvider` + `lib/mock/data.ts`), meskipun endpoint `/api/v1/**` dan hooks terpecah di `lib/api/*.ts` sudah tersedia.
+2. **Penyelarasan Guard UI vs Backend yang Masih Tersisa:**
+   - **Gaji Pokok & Payroll HR:** Backend sudah mengunci `Owner`-only (keputusan final), tinggal ubah guard UI `/hr` & `EmployeeFormModal.tsx` dari `isManagerOrOwner` menjadi `isOwner` di Fase 2D. *(Laporan Bulanan Finance & matriks default `Anak PKL`/`Manager/SDM` sudah diselaraskan.)*
+3. **Koneksi Skema Baru di Backend/API (Fase 1 & 2D):**
+   - Model `UserPermission` (`user_permissions`), `ActivityLog` (`activity_logs`), serta kolom `users.start_date` & `users.end_date` sudah ditambahkan ke `prisma/schema.prisma` & Supabase; tinggal dihubungkan ke service & endpoint saat Fase 1 dan Fase 2D.
+4. **Dokumentasi:**
+   - Seluruh dokumen (`API.md`, `docs/PRD.md`, `docs/ERD.md`, `docs/USER_MANUAL.md`, `docs/UAT_SCENARIOS.md`, `docs/DEPLOY_FREE_TIER.md`, `docs/PLANNING.md`) sudah diselaraskan. Hanya contoh password mock di `/login` (`Kelo#12345`) yang berbeda dari `prisma/seed.ts` (`owner123`, `manager123`, `pegawai123`, `magangpkl123`) sampai `/login` dihubungkan ke API di Fase 1.

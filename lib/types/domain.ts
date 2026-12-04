@@ -84,7 +84,7 @@ export const ROLE_PERMISSION_DEFAULTS: Record<RoleName, PermissionMatrix> = {
   "Anak PKL": {
     SALES: { view: true, create: true, edit: true, delete: false },
     SCM: { view: true, create: true, edit: true, delete: false },
-    FINANCE: { view: false, create: false, edit: false, delete: false },
+    FINANCE: { view: true, create: false, edit: false, delete: false },
     HR: { view: false, create: false, edit: false, delete: false },
   },
 };

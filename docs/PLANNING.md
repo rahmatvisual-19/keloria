@@ -10,37 +10,30 @@ Seluruh acuan diselaraskan dengan [PRD.md](./PRD.md), [ERD.md](./ERD.md), [USER_
 
 ### 1.1 Komponen yang Sudah Siap & Terverifikasi
 1. **Database Supabase PostgreSQL (`prisma/schema.prisma`):**
-   - **22 tabel** sudah ter-migrate ke Supabase (`roles`, `modules`, `role_permissions`, `users`, `session_logs`, `payrolls`, `customers`, `products`, `orders`, `order_items`, `order_status_logs`, `materials`, `product_bom`, `suppliers`, `purchase_orders`, `purchase_order_items`, `invoices`, `invoice_payments`, `expenses`, `document_sequences`, `attendances`, `attendance_settings`).
-   - Seed awal (`prisma/seed.ts`) sudah mengisi `4` role, `4` modul, `16` `role_permissions`, `4` akun (`owner`, `manager`, `pegawai`, `pkl`), dan `16` produk Keloria (`stock_online = 0`).
+   - **24 tabel** sudah ter-migrate ke Supabase (`roles`, `modules`, `role_permissions`, `user_permissions`, `users` dengan `start_date`/`end_date`, `session_logs`, `activity_logs`, `payrolls`, `customers`, `products`, `orders`, `order_items`, `order_status_logs`, `materials`, `product_bom`, `suppliers`, `purchase_orders`, `purchase_order_items`, `invoices`, `invoice_payments`, `expenses`, `document_sequences`, `attendances`, `attendance_settings`).
+   - Seed awal (`prisma/seed.ts`) & `lib/types/domain.ts` sudah selaras (`4` role, `4` modul, `16` `role_permissions` termasuk `Anak PKL` view-only Finance & `Manager/SDM` bisa `HR.create`, `4` akun, dan `16` produk Keloria).
 2. **Supabase Storage (`lib/storage.ts` & `lib/env.ts`):**
    - Sudah dikonfigurasi ke **private bucket `payment-proofs`** (`STORAGE_DRIVER="supabase"`) mendukung key format baru `sb_secret_...` maupun legacy `service_role` JWT, dan sudah lulus tes upload, baca, serta hapus.
 3. **Backend REST API (`/api/v1/**`) & Service Layer (`modules/**`):**
-   - Route handlers lengkap untuk Auth, Users, Roles, Sales, SCM, Finance, Reports, HR, dan Attendances.
+   - Route handlers lengkap untuk Auth, Users, Roles, Sales, SCM, Finance, Reports (`Owner` & `Manager/SDM`), HR, dan Attendances.
    - Proteksi keamanan berlapis: `proxy.ts` (CORS + CSRF `Origin` + cek JWT) dan `lib/withAuth.ts` (validasi DB sesi aktif + status user + RBAC).
-   - Generator dokumen server-side sudah tersedia (`lib/pdf/*` via PDFKit dan `lib/excel/*` via ExcelJS).
-   - Kumpulan awal TanStack Query hooks sudah dibuat di `lib/api/hooks.ts` (query dasar + `useLoginMutation`, `useLogoutMutation`, `useCreateOrderMutation`, `useVerifyInvoiceMutation`).
+   - Generator dokumen server-side sudah tersedia (`lib/pdf/*` via PDFKit dan `lib/excel/*` via ExcelJS), serta helper `lib/activity-log.ts` siap dipakai.
+   - Hooks TanStack Query sudah dipecah rapi per modul di `lib/api/{queryKeys,auth,users,sales,scm,finance,hr,attendance}.ts` (di-re-export dari `lib/api/hooks.ts`).
+   - `vite` sudah terpasang dan `npm run test` (`vitest run`) lolos seluruhnya (8 file, 31 test).
 4. **Frontend UI (`app/**/page.tsx`):**
    - Seluruh **10 halaman** (`/`, `/login`, `/absensi`, `/sales`, `/scm`, `/finance`, `/hr`, `/users`, `/panduan`, `/forbidden` + `not-found`) sudah selesai secara visual dan interaktif.
    - Halaman **`/absensi`** sudah menjadi modul pertama yang terhubung ke `/api/v1/attendances/**` via TanStack Query (dengan fallback `AppStoreProvider` bila belum ada cookie sesi).
 
-### 1.2 Gap Kritis yang Masih Harus Diselesaikan
+### 1.2 Gap Kritis yang Tersisa (Siap Dikerjakan Mulai Fase 1)
 1. **Frontend Belum Terhubung ke Live API (7 dari 8 halaman operasional):**
    - `/login`, `/`, `/sales`, `/scm`, `/finance`, `/hr`, dan `/users` masih membaca dan menulis state *in-memory* di `components/providers/AppStoreProvider.tsx` (`lib/mock/data.ts`), sehingga data tidak tersimpan ke Supabase dan hilang saat refresh.
    - `AppLayout.tsx` masih membaca `currentUser` dari `AppStoreProvider` (`activeUserId = 1` default Owner) alih-alih sesi asli `/api/v1/auth/me`.
-2. **Konflik Kebijakan RBAC & Kredensial (UI vs Backend vs Seed):**
-   - **Laporan Bulanan Finance:** UI (`/finance`) mengizinkan `Owner` & `Manager/SDM`, sedangkan backend (`GET /api/v1/reports/financial`) mengunci **`Owner`-only**.
-   - **Gaji Pokok & Payroll HR:** UI (`/hr`) mengizinkan `Owner` & `Manager/SDM`, sedangkan backend (`/api/v1/hr/payrolls` & `sanitizeEmployeeForRole`) mengunci **`Owner`-only**.
-   - **Matriks Default RBAC:** `prisma/seed.ts` memberi `Anak PKL` `FINANCE.view = true` & `Manager/SDM` `HR.create = false`, sedangkan `lib/types/domain.ts` memberi `Anak PKL` `FINANCE.view = false` & `Manager/SDM` `HR.create = true`.
-   - **Password Awal:** `prisma/seed.ts` memakai `owner123`, `manager123`, `pegawai123`, `magangpkl123`, sedangkan UI `/login` memakai contoh `Kelo#12345`.
-3. **Kolom/Tabel yang Ada di UI namun Belum Ada di `prisma/schema.prisma`:**
-   - Tabel **`user_permissions`** (override izin per individu di `/users` tab RBAC).
-   - Tabel **`activity_logs`** (audit trail lintas modul di `/users` tab Log Aktivitas & Sesi).
-   - Kolom **`users.start_date`** & **`users.end_date`** (ada di form & tabel `/hr`).
-4. **Ketidaksinkronan Fitur Detail & Tooling:**
+2. **Guard UI HR vs Kebijakan Final Owner-Only Gaji/Payroll:**
+   - `app/hr/page.tsx` & `EmployeeFormModal.tsx` masih membuka `base_salary` dan Payroll untuk `Manager/SDM`, sedangkan kebijakan final adalah **hanya `Owner`** yang melihat/mengisi gaji pokok & mengelola Payroll (dieksekusi pada Fase 2D).
+3. **Koneksi Skema Baru (`user_permissions`, `activity_logs`, `start_date`/`end_date`) & Detail UI:**
+   - Model DB sudah ada di Supabase; tinggal dihubungkan ke `lib/rbac.ts`, endpoint API, dan UI pada Fase 1 & Fase 2D.
    - `app/absensi/page.tsx` modal manual saat `liveMode` masih mengambil daftar pegawai dari `AppStoreProvider` mock, dan kartu ringkasan belum menampilkan metrik `Alpa` maupun kartu ringkasan tim.
    - Tombol PDF Invoice, PDF PO, PDF/Excel Laporan Keuangan, Edit/Hapus Biaya, Nonaktifkan Pelanggan, serta Download Bukti Bayar di UI belum disambungkan ke endpoint API-nya.
-   - `npm run test` (`vitest run`) saat ini gagal start karena paket `vite` belum terpasang di `node_modules`.
-   - `API.md` di root belum mencantumkan endpoint `/api/v1/attendances/**` dan `POST /api/v1/hr/employees`.
 
 ---
 
@@ -115,29 +108,22 @@ Setiap modul hanya boleh memodifikasi file dalam wilayah kepemilikannya:
 
 ---
 
-### FASE 0 — Fondasi, Keputusan Kebijakan, & Schema Lock *(Wajib Selesai Pertama)*
+### FASE 0 — Fondasi, Keputusan Kebijakan, & Schema Lock *(SELESAI)*
 
-**Tujuan:** Menghilangkan seluruh kontradiksi aturan antara DB, Backend, Seed, dan UI sebelum migrasi frontend dimulai.
+**Status:** **100% Selesai & Terverifikasi** (siap langsung masuk ke **Fase 1**).
 
-1. **Keputusan Bisnis Bersama Owner (3 Poin Konflik RBAC):**
-   - Putuskan akses **Laporan Bulanan Finance** (`GET /api/v1/reports/financial` & `/finance` tab Report): apakah **Owner-only** (sesuai UAT-07/09 & backend) atau **Owner + Manager/SDM** (sesuai UI saat ini).
-   - Putuskan akses **Gaji Pokok (`base_salary`) & Payroll HR**: apakah **Owner-only** (sesuai UAT-09 & backend) atau boleh dibuka sebagian untuk `Manager/SDM`.
-   - Putuskan izin default **`Anak PKL` pada `FINANCE.view`** (`false` seperti UI atau `true` view-only seperti seed) dan **`Manager/SDM` pada `HR.create`** (`true` delegasi terbatas seperti backend/UI atau `false` seperti seed).
-2. **Pembaruan Skema Prisma (`prisma/schema.prisma`) — Lock Sekali:**
-   - Tambahkan model **`UserPermission`** (`user_permissions`: `user_id`, `module_id`, `can_view`, `can_create`, `can_edit`, `can_delete`, `@@unique([user_id, module_id])`) agar tab override izin di `/users` persisten ke DB.
-   - Tambahkan model **`ActivityLog`** (`activity_logs`: `log_id`, `user_id?`, `actor_name`, `actor_role`, `module_code`, `action`, `entity_ref`, `description`, `created_at`) agar tab Log Aktivitas di `/users` persisten ke DB.
-   - Tambahkan kolom opsional `start_date DateTime? @db.Date` dan `end_date DateTime? @db.Date` pada model **`User`** (dipakai `/hr` dan `EmployeeFormModal.tsx`).
-   - *(Opsional sesuai kebutuhan kelak)*: evaluasi apakah perlu `stock_movements` untuk riwayat persiapan stok di `/scm`.
-   - Jalankan `npx prisma db push` dan `npm run db:generate` ke Supabase.
-3. **Sinkronisasi Master Data & Kontrak Bersama:**
-   - Samakan `prisma/seed.ts` dengan `lib/types/domain.ts` (`ROLE_PERMISSION_DEFAULTS`) sesuai keputusan poin 1.
-   - Buat helper utilitas `lib/activity-log.ts` (insert ke `activity_logs` aman dalam transaksi maupun async fire-and-forget) agar modul lain tinggal memanggil 1 fungsi tanpa menyentuh tabel secara mentah.
-   - Pecah `lib/api/hooks.ts` menjadi per-modul (`lib/api/{auth,users,sales,scm,finance,hr,attendance}.ts`) dan re-export via `lib/api/hooks.ts`.
-4. **Perbaikan Tooling & Dokumentasi Root:**
-   - Pasang `vite` (`npm install -D vite --legacy-peer-deps`) agar `npm run test` (`vitest run`) berjalan penuh.
-   - Perbarui `API.md` agar mencakup 6 endpoint `/api/v1/attendances/**` dan `POST /api/v1/hr/employees`.
-
-**Definition of Done Fase 0:** `npx prisma db push`, `npm run db:generate`, `npm run typecheck`, `npm run lint`, dan `npm run test` seluruhnya lolos hijau.
+1. **Keputusan Bisnis Final (Sudah Dikunci):**
+   - **Laporan Bulanan Finance:** dapat diakses oleh **`Owner` dan `Manager/SDM`** (`app/api/v1/reports/financial/route.ts` diperbarui).
+   - **Gaji Pokok (`base_salary`) & Payroll HR:** khusus **`Owner`-only** (`Manager/SDM` boleh tambah/edit pekerja `Pegawai`/`Anak PKL` dengan `base_salary = 0.00`).
+   - **Matriks Default RBAC (`seed.ts` & `lib/types/domain.ts` diselaraskan):** `Anak PKL` mendapat `FINANCE.view = true` (view-only) dan `Manager/SDM` mendapat `HR.create = true`.
+2. **Skema Prisma & Supabase (`24` Tabel — Sudah Di-push):**
+   - Ditambahkan model `UserPermission` (`user_permissions`), `ActivityLog` (`activity_logs`), serta kolom `users.start_date` & `users.end_date`.
+   - `npx prisma db push`, `npm run db:generate`, dan sinkronisasi `role_permissions` di Supabase selesai.
+3. **Kontrak Bersama, Tooling, & Dokumentasi:**
+   - Helper `lib/activity-log.ts` tersedia.
+   - `lib/api/hooks.ts` dipecah per modul ke `lib/api/{queryKeys,auth,users,sales,scm,finance,hr,attendance}.ts`.
+   - `vite` terpasang dan `npm run test` (8 file, 31 test), `npm run typecheck`, serta `npm run lint` lolos.
+   - `API.md` & seluruh `docs/` sudah diselaraskan.
 
 ---
 

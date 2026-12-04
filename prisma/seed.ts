@@ -60,11 +60,11 @@ async function main() {
     { role: "Owner", module: "SCM", v: true, c: true, e: true, d: true },
     { role: "Owner", module: "FINANCE", v: true, c: true, e: true, d: true },
     { role: "Owner", module: "HR", v: true, c: true, e: true, d: true },
-    // Manager/SDM: V C E di SALES/SCM/FINANCE; V E di HR (non-sensitif)
+    // Manager/SDM: V C E di SALES/SCM/FINANCE/HR (delegasi tambah pekerja tanpa akses gaji)
     { role: "Manager/SDM", module: "SALES", v: true, c: true, e: true, d: false },
     { role: "Manager/SDM", module: "SCM", v: true, c: true, e: true, d: false },
     { role: "Manager/SDM", module: "FINANCE", v: true, c: true, e: true, d: false },
-    { role: "Manager/SDM", module: "HR", v: true, c: false, e: true, d: false },
+    { role: "Manager/SDM", module: "HR", v: true, c: true, e: true, d: false },
     // Pegawai: V C E di SALES/SCM/FINANCE; tidak ada akses HR
     { role: "Pegawai", module: "SALES", v: true, c: true, e: true, d: false },
     { role: "Pegawai", module: "SCM", v: true, c: true, e: true, d: false },
