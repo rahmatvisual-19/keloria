@@ -20,9 +20,9 @@ export const GET = withAuth(
  * POST /api/v1/users (Owner-only)
  */
 export const POST = withAuth(
-  async (request) => {
+  async (request, { user: actor }) => {
     const body = await parseBody(request, createUserSchema);
-    const user = await createUserService(body);
+    const user = await createUserService(body, actor);
     return created(user, "Pengguna baru berhasil ditambahkan.");
   },
   { roles: ["Owner"] },

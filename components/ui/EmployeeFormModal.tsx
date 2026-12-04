@@ -3,8 +3,21 @@
 import React, { useEffect, useState } from "react";
 import { Eye, EyeOff, X } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
-import { MockUser } from "@/lib/mock/data";
-import { EmploymentType, PayScheme, RoleName } from "@/lib/types/domain";
+import { EmploymentType, PayScheme, RoleName, UserStatus } from "@/lib/types/domain";
+
+export interface EmployeeModalUser {
+  user_id: number;
+  full_name: string;
+  username: string;
+  phone: string | null;
+  role_name: RoleName;
+  employment_type: EmploymentType;
+  pay_scheme: PayScheme;
+  base_salary: string;
+  start_date: string | null;
+  end_date: string | null;
+  status?: UserStatus;
+}
 
 export interface EmployeeFormValues {
   full_name: string;
@@ -24,7 +37,7 @@ interface EmployeeFormModalProps {
   mode: "create" | "edit";
   isOwner: boolean;
   canManageSalary?: boolean;
-  initialUser?: MockUser | null;
+  initialUser?: EmployeeModalUser | null;
   existingUsernames: string[];
   onSubmit: (values: EmployeeFormValues) => void;
   onClose: () => void;
@@ -49,7 +62,7 @@ function EmployeeFormBody({
   const [username, setUsername] = useState(isEdit && initialUser ? initialUser.username : "");
   const [password, setPassword] = useState(isEdit ? "" : "Kelo#12345");
   const [showPassword, setShowPassword] = useState(false);
-  const [phone, setPhone] = useState(isEdit && initialUser ? initialUser.phone : "");
+  const [phone, setPhone] = useState(isEdit && initialUser ? (initialUser.phone ?? "") : "");
   const [roleName, setRoleName] = useState<RoleName>(
     isEdit && initialUser ? initialUser.role_name : "Pegawai",
   );
@@ -63,7 +76,7 @@ function EmployeeFormBody({
     isEdit && initialUser ? String(Number(initialUser.base_salary)) : "0",
   );
   const [startDate, setStartDate] = useState(
-    isEdit && initialUser ? initialUser.start_date : "",
+    isEdit && initialUser ? (initialUser.start_date ?? "") : "",
   );
   const [endDate, setEndDate] = useState(
     isEdit && initialUser?.end_date ? initialUser.end_date : "",

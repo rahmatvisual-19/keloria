@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, TooManyRequestsError, UnauthorizedError } from "./errors";
 import { enforceLoginRateLimit, resetLoginRateLimit } from "./rate-limit";
-import { assertAccess } from "./rbac";
+import { applyPermissionOverrides, assertAccess } from "./rbac";
 import { ROLE_PERMISSION_DEFAULTS, RoleName } from "./types/domain";
 
 function makeUser(role: RoleName, status: "Aktif" | "Nonaktif" = "Aktif") {
@@ -72,6 +72,35 @@ describe("Matriks RBAC 4 Role (lib/rbac.ts)", () => {
       UnauthorizedError,
     );
     expect(() => assertAccess(inactivePegawai, {})).toThrow(UnauthorizedError);
+  });
+
+  it("menggabungkan override user_permissions untuk non-Owner dan tetap mengunci Owner", () => {
+    const pklBase = ROLE_PERMISSION_DEFAULTS["Anak PKL"];
+    const mergedPkl = applyPermissionOverrides(pklBase, "Anak PKL", [
+      {
+        module_code: "FINANCE",
+        can_view: false,
+        can_create: null,
+        can_edit: true,
+        can_delete: null,
+      },
+    ]);
+    expect(mergedPkl.FINANCE.view).toBe(false);
+    expect(mergedPkl.FINANCE.edit).toBe(true);
+    expect(mergedPkl.SALES.create).toBe(true);
+
+    const ownerBase = ROLE_PERMISSION_DEFAULTS.Owner;
+    const mergedOwner = applyPermissionOverrides(ownerBase, "Owner", [
+      {
+        module_code: "FINANCE",
+        can_view: false,
+        can_create: false,
+        can_edit: false,
+        can_delete: false,
+      },
+    ]);
+    expect(mergedOwner.FINANCE.view).toBe(true);
+    expect(mergedOwner.FINANCE.delete).toBe(true);
   });
 });
 

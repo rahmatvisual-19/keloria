@@ -3,7 +3,7 @@ import { verifySessionToken } from "./auth";
 import { getEnv } from "./env";
 import { UnauthorizedError } from "./errors";
 import { prisma } from "./prisma";
-import { AccessGuardOptions, assertAccess, getRolePermissions } from "./rbac";
+import { AccessGuardOptions, assertAccess, getEffectiveUserPermissions } from "./rbac";
 import { handleApiError } from "./response";
 import { EmploymentType, PayScheme, PermissionMatrix, RoleName, UserStatus } from "./types/domain";
 
@@ -94,12 +94,17 @@ export function withAuth<P = Record<string, string>>(
         throw new UnauthorizedError("Sesi Anda sudah berakhir. Silakan login kembali.");
       }
 
-      const permissions = await getRolePermissions(userRecord.role_id);
+      const roleName = userRecord.role.role_name as RoleName;
+      const permissions = await getEffectiveUserPermissions(
+        userRecord.user_id,
+        userRecord.role_id,
+        roleName,
+      );
 
       const authUser: AuthenticatedUser = {
         user_id: userRecord.user_id,
         role_id: userRecord.role_id,
-        role_name: userRecord.role.role_name as RoleName,
+        role_name: roleName,
         full_name: userRecord.full_name,
         username: userRecord.username,
         phone: userRecord.phone,

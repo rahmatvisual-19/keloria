@@ -19,27 +19,28 @@ Seluruh acuan diselaraskan dengan [PRD.md](./PRD.md), [ERD.md](./ERD.md), [USER_
    - Proteksi keamanan berlapis: `proxy.ts` (CORS + CSRF `Origin` + cek JWT) dan `lib/withAuth.ts` (validasi DB sesi aktif + status user + RBAC).
    - Generator dokumen server-side sudah tersedia (`lib/pdf/*` via PDFKit dan `lib/excel/*` via ExcelJS), serta helper `lib/activity-log.ts` siap dipakai.
    - Hooks TanStack Query sudah dipecah rapi per modul di `lib/api/{queryKeys,auth,users,sales,scm,finance,hr,attendance}.ts` (di-re-export dari `lib/api/hooks.ts`).
-   - `vite` sudah terpasang dan `npm run test` (`vitest run`) lolos seluruhnya (8 file, 31 test).
-4. **Frontend UI (`app/**/page.tsx`):**
+   - `vite` sudah terpasang dan `npm run test` (`vitest run`) lolos seluruhnya (8 file, 32 test).
+4. **Frontend UI (`app/**/page.tsx`) & Modul yang Sudah Live:**
    - Seluruh **10 halaman** (`/`, `/login`, `/absensi`, `/sales`, `/scm`, `/finance`, `/hr`, `/users`, `/panduan`, `/forbidden` + `not-found`) sudah selesai secara visual dan interaktif.
-   - Halaman **`/absensi`** sudah menjadi modul pertama yang terhubung ke `/api/v1/attendances/**` via TanStack Query (dengan fallback `AppStoreProvider` bila belum ada cookie sesi).
+   - **Fase 0 (Fondasi) & Fase 1 (Modul 01: Auth, `/login`, `/users`, `AppLayout`)** sudah **100% terhubung ke Supabase** melalui `AuthSessionProvider` (`/api/v1/auth/me`, cookie `kelo_session`, RBAC `role_permissions` + `user_permissions`, serta `activity_logs` & `session_logs`).
+   - Halaman **`/absensi`** sudah terhubung ke `/api/v1/attendances/**` via TanStack Query (tersisa *polish* minor di Fase 2E).
 
-### 1.2 Gap Kritis yang Tersisa (Siap Dikerjakan Mulai Fase 1)
-1. **Frontend Belum Terhubung ke Live API (7 dari 8 halaman operasional):**
-   - `/login`, `/`, `/sales`, `/scm`, `/finance`, `/hr`, dan `/users` masih membaca dan menulis state *in-memory* di `components/providers/AppStoreProvider.tsx` (`lib/mock/data.ts`), sehingga data tidak tersimpan ke Supabase dan hilang saat refresh.
-   - `AppLayout.tsx` masih membaca `currentUser` dari `AppStoreProvider` (`activeUserId = 1` default Owner) alih-alih sesi asli `/api/v1/auth/me`.
+### 1.2 Gap Kritis yang Tersisa (Siap Dikerjakan Mulai Fase 2)
+1. **Frontend Belum Terhubung ke Live API (5 halaman operasional tersisa):**
+   - `/`, `/sales`, `/scm`, `/finance`, dan `/hr` masih membaca dan menulis state *in-memory* di `components/providers/AppStoreProvider.tsx` (`lib/mock/data.ts`), sehingga data transaksinya belum tersimpan ke Supabase (meskipun sesi loginnya kini sudah memakai user asli dari `AuthSessionProvider`).
 2. **Guard UI HR vs Kebijakan Final Owner-Only Gaji/Payroll:**
    - `app/hr/page.tsx` & `EmployeeFormModal.tsx` masih membuka `base_salary` dan Payroll untuk `Manager/SDM`, sedangkan kebijakan final adalah **hanya `Owner`** yang melihat/mengisi gaji pokok & mengelola Payroll (dieksekusi pada Fase 2D).
-3. **Koneksi Skema Baru (`user_permissions`, `activity_logs`, `start_date`/`end_date`) & Detail UI:**
-   - Model DB sudah ada di Supabase; tinggal dihubungkan ke `lib/rbac.ts`, endpoint API, dan UI pada Fase 1 & Fase 2D.
-   - `app/absensi/page.tsx` modal manual saat `liveMode` masih mengambil daftar pegawai dari `AppStoreProvider` mock, dan kartu ringkasan belum menampilkan metrik `Alpa` maupun kartu ringkasan tim.
-   - Tombol PDF Invoice, PDF PO, PDF/Excel Laporan Keuangan, Edit/Hapus Biaya, Nonaktifkan Pelanggan, serta Download Bukti Bayar di UI belum disambungkan ke endpoint API-nya.
+3. **Detail Koneksi & Tombol UI yang Tersisa:**
+   - `modules/hr/service.ts` belum memetakan kolom `start_date`/`end_date` & `activity_logs` (dieksekusi pada Fase 2D).
+   - `app/absensi/page.tsx` modal manual saat `liveMode` masih mengambil daftar pegawai dari `AppStoreProvider` mock, dan kartu ringkasan belum menampilkan metrik `Alpa` maupun kartu ringkasan tim (Fase 2E).
+   - Tombol PDF Invoice, PDF PO, PDF/Excel Laporan Keuangan, Edit/Hapus Biaya, Nonaktifkan Pelanggan, serta Download Bukti Bayar di UI belum disambungkan ke endpoint API-nya (Fase 2A–2C).
+   - Pembersihan teks/helper development (seperti tombol quick-login seed di `/login` dan `AppStoreProvider` mock) dijadwalkan tuntas di Fase 4.
 
 ---
 
 ## Bagian 2 — Aturan Eksekusi & Pembagian Wilayah Kerja (Anti-Tabrakan)
 
-Agar pengerjaan tiap modul berjalan rapi, deterministik, dan **tidak pernah menimbulkan konflik file atau bentrok aturan bisnis**, terapkan 5 aturan berikut:
+Agar pengerjaan tiap modul berjalan rapi, deterministik, dan **tidak pernah menimbulkan konflik file atau bentrok aturan bisnis**, terapkan 6 aturan berikut:
 
 ### Aturan 1 — Kunci Fondasi & Skema DB di Fase 0 (Single Schema Lock)
 - **Seluruh perubahan `prisma/schema.prisma`, `prisma/seed.ts`, dan `lib/types/domain.ts` wajib selesai dan di-push ke Supabase pada Fase 0** sebelum modul UI mana pun dikerjakan.
@@ -102,6 +103,10 @@ Setiap modul hanya boleh memodifikasi file dalam wilayah kepemilikannya:
 - Migrasikan **per halaman**: begitu 1 halaman selesai dihubungkan ke `lib/api/*` (TanStack Query), hilangkan ketergantungannya pada `useAppStore()`.
 - Setelah **semua 8 halaman operasional** selesai dimigrasikan di Fase 3, baru pensiunkan `AppStoreProvider` dan `lib/mock/data.ts` di Fase 4.
 
+### Aturan 6 — Pembersihan Teks, Kredensial Demo & Helper Development (Wajib Setelah Integrasi)
+- Selama tahap pengembangan (Fase 1–3), helper seperti kartu/tombol *Akun Seed Development* di `/login` tetap dipertahankan sementara agar tim mudah menguji semua role.
+- **Begitu seluruh modul sudah terintegrasi ke database (Fase 4), semua jejak development tersebut WAJIB dihapus permanen dari UI** (bukan hanya disembunyikan lewat `NODE_ENV`, tetapi benar-benar dibersihkan agar tidak ada username/password bawaan, tombol quick-login, maupun teks simulasi/mock yang tertinggal di tampilan produksi).
+
 ---
 
 ## Bagian 3 — Breakdown Detail Tahapan Pengerjaan per Modul
@@ -127,31 +132,23 @@ Setiap modul hanya boleh memodifikasi file dalam wilayah kepemilikannya:
 
 ---
 
-### FASE 1 — Modul 01: Autentikasi, Manajemen Pengguna & Hak Akses (`/login`, `/users`, `AppLayout`)
+### FASE 1 — Modul 01: Autentikasi, Manajemen Pengguna & Hak Akses (`/login`, `/users`, `AppLayout`) *(SELESAI)*
 
-**Prasyarat:** Fase 0 selesai.  
+**Status:** **100% Selesai & Terverifikasi** (siap langsung masuk ke **Fase 2**).  
 **File Scope:** `modules/auth/**`, `modules/users/**`, `lib/rbac.ts`, `lib/withAuth.ts`, `app/api/v1/auth/**`, `app/api/v1/users/**`, `app/api/v1/roles/**`, `app/login/page.tsx`, `app/users/page.tsx`, `components/layouts/AppLayout.tsx`, `components/providers/*`.
 
-**Tahapan Pengerjaan:**
+**Ringkasan yang Sudah Diselesaikan:**
 1. **Backend RBAC Override & Audit Log:**
-   - Perbarui `lib/rbac.ts` & `lib/withAuth.ts` untuk menggabungkan `role_permissions` + `user_permissions` (override per user, kecuali `Owner` tetap penuh).
-   - Tambahkan endpoint `GET / PATCH / DELETE /api/v1/users/:id/permissions` (Owner-only) + invalidasi cache RBAC.
-   - Tambahkan endpoint `GET /api/v1/users/logs` (atau `/api/v1/activity-logs` & `/api/v1/session-logs`, Owner-only) dengan paginasi & filter modul/aksi.
-   - Pastikan `auth/login`, `auth/logout`, `users` CRUD & `reset-password` mencatat `activity_logs` dan mendukung `start_date`/`end_date`.
-2. **Ganti Sesi Global di `AppLayout.tsx` & `AuthProvider`:**
-   - Buat `AuthSessionProvider` (atau integrasikan di `AppProviders.tsx`) berbasis `useMeQuery()` (`/api/v1/auth/me`) sebagai sumber tunggal `currentUser`, `isOwner`, `isManagerOrOwner`, dan `can(module, action)`.
-   - Jika `useMeQuery()` mengembalikan `401`, redirect ke `/login`.
-   - Sembunyikan/batasi *Role Switcher* di `AppLayout.tsx` (hanya tampil bila `NEXT_PUBLIC_ENABLE_ROLE_PREVIEW=true` di dev, tidak muncul di produksi).
-   - Sambungkan tombol **Keluar** di `AppLayout.tsx` ke `useLogoutMutation()` (`POST /api/v1/auth/logout`) → redirect `/login`.
-3. **Migrasi Halaman `/login` (`app/login/page.tsx`):**
-   - Hubungkan form login ke `useLoginMutation()` (`POST /api/v1/auth/login`).
-   - Tampilkan pesan error real dari API (termasuk rate-limit `429` dan akun `Nonaktif`).
-   - Sembunyikan atau sesuaikan tombol *Quick Login* dengan password seed (`owner123`, `manager123`, `pegawai123`, `magangpkl123`) hanya untuk mode dev.
-4. **Migrasi Halaman `/users` (`app/users/page.tsx`):**
-   - Tab **Manajemen Akun:** hubungkan ke `GET/POST/PATCH /api/v1/users` dan `POST /api/v1/users/:id/reset-password`.
-   - Tab **Hak Akses:** hubungkan matriks `role_permissions` (`GET/PATCH /api/v1/roles/permissions`) dan override `user_permissions` (`GET/PATCH/DELETE /api/v1/users/:id/permissions`).
-   - Tab **Log Aktivitas & Sesi:** hubungkan ke endpoint log aktivitas & sesi live dari DB.
-5. **Verifikasi:** Uji `UAT-09` (4 role + nonaktif real-time 401) dan `UAT-10` (bcrypt + tanpa `password_hash`).
+   - `lib/rbac.ts` & `lib/withAuth.ts` menggabungkan `role_permissions` + `user_permissions` (per-individu, dengan `Owner` tetap terkunci penuh).
+   - Endpoint `GET / PATCH / DELETE /api/v1/users/:id/permissions` dan `GET /api/v1/users/logs` (Owner-only) aktif, dan `API.md` diperbarui.
+   - `auth/login`, `auth/logout`, `users` CRUD, `reset-password`, dan ubah permission mencatat ke `activity_logs` dan mendukung `start_date`/`end_date`.
+2. **Sesi Global di `AppLayout.tsx` & `AuthSessionProvider.tsx`:**
+   - `AuthSessionProvider` berbasis `useMeQuery()` (`/api/v1/auth/me`) menjadi sumber sesi autentikasi asli; bila belum login otomatis redirect ke `/login`.
+   - *Role Switcher* simulasi disembunyikan default (hanya aktif jika `NEXT_PUBLIC_ENABLE_ROLE_PREVIEW="true"`), tombol **Keluar** memanggil `POST /api/v1/auth/logout`.
+3. **Halaman `/login` & `/users` Live API:**
+   - `/login` terhubung ke `POST /api/v1/auth/login` (tombol quick-login seed masih dipertahankan khusus development dan dijadwalkan dihapus permanen di Fase 4).
+   - Ketiga tab `/users` (**Manajemen Akun**, **Hak Akses Role & User**, **Log Aktivitas & Sesi**) terhubung penuh ke API & Supabase.
+4. **Verifikasi:** `typecheck`, `lint`, `npm run test` (8 file, 32 test), dan verifikasi service ke Supabase lolos.
 
 ---
 
@@ -298,15 +295,23 @@ Setiap modul hanya boleh memodifikasi file dalam wilayah kepemilikannya:
 
 **Prasyarat:** Seluruh Modul 01–07 selesai.
 
-1. **Pensiunkan State Mock Sementara:**
-   - Pastikan tidak ada lagi halaman yang mengimpor `useAppStore()` atau `lib/mock/data.ts`.
-   - Hapus `AppStoreProvider` dari `components/providers/AppProviders.tsx` (sisakan `QueryClientProvider`, `AuthSessionProvider`, `AuthRouterBridge`, dan `ToastProvider`).
-   - Pastikan fitur dev preview (*Role Switcher* & *Quick Login*) nonaktif otomatis ketika `NODE_ENV === "production"`.
+1. **Pembersihan Total Teks, Kredensial & Helper Development (Wajib):**
+   - **`app/login/page.tsx`:**
+     - **Hapus permanen** blok info *"Akun Seed Awal (Mode Development)"* (yang menampilkan username & password `owner123`, `manager123`, `pegawai123`, `magangpkl123` di panel kiri).
+     - **Hapus permanen** konstanta `SEED_DEMO_ACCOUNTS`, fungsi `quickLogin()`, dan seluruh blok 4 tombol *"Masuk cepat akun seed (Development)"* di bawah form login.
+   - **`components/layouts/AppLayout.tsx`:**
+     - **Hapus permanen** dropdown *"Simulasi Role (Pratinjau UI)"* (`showRolePreview`, `ALL_ROLES`, `loginAsRole`).
+   - **`components/ui/EmployeeFormModal.tsx`:**
+     - Kosongkan nilai awal input password pada mode `create` (hapus default hardcoded `"Kelo#12345"`).
+   - **Pensiunkan State & Data Mock Sementara:**
+     - Pastikan **0 halaman** yang mengimpor `useAppStore()` atau `lib/mock/data.ts` (termasuk hapus mode fallback mock di `/absensi`).
+     - Hapus `AppStoreProvider` dari `components/providers/AppProviders.tsx` (sisakan `QueryClientProvider`, `AuthSessionProvider`, `AuthRouterBridge`, dan `ToastProvider`) serta hapus file `AppStoreProvider.tsx` & `lib/mock/data.ts`.
+     - Periksa ulang seluruh teks/placeholder/toast di semua halaman agar tidak ada lagi kata *"pratinjau UI"*, *"simulasi"*, *"mode development"*, *"saat database aktif"*, atau *"data mock"*.
 2. **Pengujian Menyeluruh:**
    - Jalankan `npm run typecheck`, `npm run lint`, `npm run test` (seluruh file `*.test.ts` termasuk `modules/e2e-flows.test.ts` dan `modules/attendance/attendance.test.ts`), dan `npm run build`.
    - Jalankan eksekusi manual seluruh skenario **[UAT-01 s.d. UAT-14](./UAT_SCENARIOS.md)** terhadap database Supabase + Supabase Storage `payment-proofs`.
 3. **Checklist Keamanan Sebelum Go-Live:**
-   - Ganti password ke-4 akun seed (`owner`, `manager`, `pegawai`, `pkl`) melalui UI `/users`.
-   - Pastikan `JWT_SECRET` minimal 32 karakter acak dan `NODE_ENV="production"` di platform deploy.
+   - Ganti password ke-4 akun seed (`owner`, `manager`, `pegawai`, `pkl`) melalui UI `/users` (dan hapus catatan password demo dari dokumen bila dipublikasikan).
+   - Pastikan `JWT_SECRET` minimal 32 karakter acak, `NEXT_PUBLIC_ENABLE_ROLE_PREVIEW` tidak diset, dan `NODE_ENV="production"` di platform deploy.
    - Uji unggah & unduh bukti pembayaran PDF/JPG di Supabase Storage private bucket dan verifikasi file tidak bisa diakses tanpa cookie sesi valid.
 

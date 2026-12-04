@@ -23,7 +23,7 @@ export const PATCH = withAuth<{ id: string }>(
   async (request, { params, user }) => {
     const { id } = parseParams(await params, userIdParamSchema);
     const body = await parseBody(request, updateUserSchema);
-    const updated = await updateUserService(id, body, user.user_id);
+    const updated = await updateUserService(id, body, user.user_id, user);
     return ok(updated, "Data pengguna berhasil diperbarui.");
   },
   { roles: ["Owner"] },

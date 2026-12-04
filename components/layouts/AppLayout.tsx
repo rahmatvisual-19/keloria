@@ -17,6 +17,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { useAppStore } from "@/components/providers/AppStoreProvider";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ModuleCode, RoleName } from "@/lib/types/domain";
@@ -84,13 +85,24 @@ function RealtimeClock() {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, isOwner, can, loginAsRole, logout, lowStockProducts } = useAppStore();
+  const { currentUser, isAuthLoading, isOwner, can, loginAsRole, lowStockProducts } =
+    useAppStore();
+  const { logoutSession } = useAuthSession();
+  const showRolePreview = process.env.NEXT_PUBLIC_ENABLE_ROLE_PREVIEW === "true";
 
   useEffect(() => {
-    if (!currentUser) {
+    if (!isAuthLoading && !currentUser) {
       router.replace("/login");
     }
-  }, [currentUser, router]);
+  }, [isAuthLoading, currentUser, router]);
+
+  if (isAuthLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f6f8f7] text-sm text-slate-600">
+        Memuat sesi Kelo-ERP...
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return null;
@@ -124,9 +136,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     return true;
   });
 
-  const handleLogout = () => {
-    logout();
-    router.push("/login");
+  const handleLogout = async () => {
+    await logoutSession();
+    router.replace("/login");
   };
 
   return (
@@ -185,24 +197,26 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {/* Pratinjau cepat pergantian role untuk evaluasi UI RBAC */}
-        <div className="border-t border-slate-200 bg-slate-50/80 p-3">
-          <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
-            Simulasi Role (Pratinjau UI)
-          </p>
-          <select
-            aria-label="Pilih simulasi role"
-            value={currentUser.role_name}
-            onChange={(e) => loginAsRole(e.target.value as RoleName)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-800 focus:outline-none"
-          >
-            {ALL_ROLES.map((role) => (
-              <option key={role} value={role}>
-                {role}
-              </option>
-            ))}
-          </select>
-        </div>
+        {/* Pratinjau cepat pergantian role (khusus mode dev bila diaktifkan) */}
+        {showRolePreview && (
+          <div className="border-t border-slate-200 bg-slate-50/80 p-3">
+            <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+              Simulasi Role (Pratinjau UI)
+            </p>
+            <select
+              aria-label="Pilih simulasi role"
+              value={currentUser.role_name}
+              onChange={(e) => loginAsRole(e.target.value as RoleName)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-800 focus:outline-none"
+            >
+              {ALL_ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {role}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </aside>
 
       {/* Area Utama */}

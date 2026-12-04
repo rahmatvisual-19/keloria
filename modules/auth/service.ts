@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
+import { recordActivityLog } from "@/lib/activity-log";
 import { signSessionToken, verifyPassword } from "@/lib/auth";
 import { UnauthorizedError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { getRolePermissions } from "@/lib/rbac";
+import { getEffectiveUserPermissions } from "@/lib/rbac";
 import { RoleName } from "@/lib/types/domain";
 import { AuthenticatedUser } from "@/lib/withAuth";
 import { LoginInput } from "./schema";
@@ -35,23 +36,36 @@ export async function loginService(input: LoginInput) {
   const sessionId = crypto.randomUUID();
   const now = new Date();
 
-  await prisma.$transaction([
-    prisma.sessionLog.create({
+  const roleName = user.role.role_name as RoleName;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.sessionLog.create({
       data: {
         session_id: sessionId,
         user_id: user.user_id,
         login_at: now,
         status: "Aktif",
       },
-    }),
-    prisma.user.update({
+    });
+    await tx.user.update({
       where: { user_id: user.user_id },
       data: { last_login: now },
-    }),
-  ]);
+    });
+    await recordActivityLog(
+      {
+        userId: user.user_id,
+        actorName: user.full_name,
+        actorRole: roleName,
+        moduleCode: "AUTH",
+        action: "LOGIN",
+        entityRef: user.username,
+        description: "Login berhasil melalui halaman autentikasi.",
+      },
+      tx,
+    );
+  });
 
-  const roleName = user.role.role_name as RoleName;
-  const permissions = await getRolePermissions(user.role_id);
+  const permissions = await getEffectiveUserPermissions(user.user_id, user.role_id, roleName);
 
   const token = await signSessionToken({
     sub: String(user.user_id),
@@ -82,9 +96,39 @@ export async function loginService(input: LoginInput) {
  */
 export async function logoutService(sessionId: string | null) {
   if (!sessionId) return;
-  await prisma.sessionLog.updateMany({
-    where: { session_id: sessionId, status: "Aktif" },
-    data: { status: "Logout", logout_at: new Date() },
+  const session = await prisma.sessionLog.findUnique({
+    where: { session_id: sessionId },
+    include: {
+      user: {
+        select: {
+          user_id: true,
+          full_name: true,
+          username: true,
+          role: { select: { role_name: true } },
+        },
+      },
+    },
+  });
+
+  if (!session || session.status !== "Aktif") return;
+
+  await prisma.$transaction(async (tx) => {
+    await tx.sessionLog.updateMany({
+      where: { session_id: sessionId, status: "Aktif" },
+      data: { status: "Logout", logout_at: new Date() },
+    });
+    await recordActivityLog(
+      {
+        userId: session.user.user_id,
+        actorName: session.user.full_name,
+        actorRole: session.user.role.role_name,
+        moduleCode: "AUTH",
+        action: "LOGOUT",
+        entityRef: session.user.username,
+        description: "Keluar dari sesi Kelo-ERP.",
+      },
+      tx,
+    );
   });
 }
 

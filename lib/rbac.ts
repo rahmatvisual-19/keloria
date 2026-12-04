@@ -58,6 +58,70 @@ export async function getRolePermissions(roleId: number): Promise<PermissionMatr
   return matrix;
 }
 
+export interface UserPermissionOverrideRow {
+  module_code: ModuleCode;
+  can_view: boolean | null;
+  can_create: boolean | null;
+  can_edit: boolean | null;
+  can_delete: boolean | null;
+}
+
+/**
+ * Menggabungkan matriks default role dengan override `user_permissions`.
+ * Role `Owner` selalu terkunci penuh dan tidak pernah terpengaruh override.
+ */
+export function applyPermissionOverrides(
+  roleMatrix: PermissionMatrix,
+  roleName: RoleName,
+  overrides: UserPermissionOverrideRow[],
+): PermissionMatrix {
+  const merged = structuredClone(roleMatrix);
+  if (roleName === "Owner" || overrides.length === 0) {
+    return merged;
+  }
+
+  for (const ov of overrides) {
+    if (!(ov.module_code in merged)) continue;
+    if (ov.can_view !== null) merged[ov.module_code].view = ov.can_view;
+    if (ov.can_create !== null) merged[ov.module_code].create = ov.can_create;
+    if (ov.can_edit !== null) merged[ov.module_code].edit = ov.can_edit;
+    if (ov.can_delete !== null) merged[ov.module_code].delete = ov.can_delete;
+  }
+
+  return merged;
+}
+
+/**
+ * Memuat izin efektif user = `role_permissions` + `user_permissions` (untuk non-Owner).
+ */
+export async function getEffectiveUserPermissions(
+  userId: number,
+  roleId: number,
+  roleName: RoleName,
+): Promise<PermissionMatrix> {
+  const roleMatrix = await getRolePermissions(roleId);
+  if (roleName === "Owner") {
+    return roleMatrix;
+  }
+
+  const overrides = await prisma.userPermission.findMany({
+    where: { user_id: userId },
+    include: { module: { select: { module_code: true } } },
+  });
+
+  return applyPermissionOverrides(
+    roleMatrix,
+    roleName,
+    overrides.map((o) => ({
+      module_code: o.module.module_code as ModuleCode,
+      can_view: o.can_view,
+      can_create: o.can_create,
+      can_edit: o.can_edit,
+      can_delete: o.can_delete,
+    })),
+  );
+}
+
 /**
  * Hapus cache RBAC setiap kali Owner mengubah matriks `role_permissions`.
  */

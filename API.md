@@ -38,6 +38,8 @@ Seluruh endpoint berada di bawah prefix `/api/v1`.
 | `GET` | `/api/v1/users/:id` | `Owner` | Detail user |
 | `PATCH` | `/api/v1/users/:id` | `Owner` | Ubah data user / aktif-nonaktifkan (soft-delete memutus sesi aktif) |
 | `POST` | `/api/v1/users/:id/reset-password` | `Owner` | Reset password (bcrypt cost 10) & paksa login ulang |
+| `GET` / `PATCH` / `DELETE` | `/api/v1/users/:id/permissions` | `Owner` | Ambil, ubah, atau reset override izin khusus per individu (`user_permissions`) |
+| `GET` | `/api/v1/users/logs` | `Owner` | Ambil audit trail `activity_logs` & riwayat `session_logs` |
 | `GET` | `/api/v1/roles/permissions` | `Owner` | Ambil matriks `role_permissions` (4 role × 4 modul) |
 | `PATCH` | `/api/v1/roles/permissions` | `Owner` | Ubah izin role non-Owner & invalidasi cache RBAC |
 
