@@ -10,7 +10,7 @@ import { clockInService } from "@/modules/attendance/service";
  */
 export const POST = withAuth(async (request, { user }) => {
   const body = await parseBody(request, clockAttendanceSchema);
-  const saved = await clockInService(user.user_id, body);
+  const saved = await clockInService(user.user_id, body, user);
   return created(saved, "Absen masuk berhasil dicatat.");
 });
 
