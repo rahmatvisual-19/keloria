@@ -1,9 +1,52 @@
 import { ExpenseCategory, InvoiceType, PaymentStatus, Prisma } from "@prisma/client";
-import { NotFoundError } from "@/lib/errors";
+import { recordActivityLog } from "@/lib/activity-log";
+import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { addMoney, compareMoney, subtractMoney, toDecimalString } from "@/lib/money";
 import { MonthlyFinancialReportData } from "@/lib/pdf/financial-report";
 import { prisma } from "@/lib/prisma";
 import { readProofFile, saveProofFile } from "@/lib/storage";
+
+export interface FinanceActor {
+  user_id: number;
+  full_name: string;
+  role_name: string;
+}
+
+const TX_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 20_000,
+};
+
+function parseDateFilterBoundary(value: string, boundary: "start" | "end"): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(
+      boundary === "start" ? `${value}T00:00:00.000+07:00` : `${value}T23:59:59.999+07:00`,
+    );
+  }
+  return new Date(value);
+}
+
+async function safeRecordFinanceActivity(
+  actor: FinanceActor | undefined,
+  action: "CREATE" | "UPDATE" | "VERIFY" | "CANCEL",
+  entityRef: string,
+  description: string,
+) {
+  if (!actor) return;
+  try {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "FINANCE",
+      action,
+      entityRef,
+      description,
+    });
+  } catch {
+    // Jangan gagalkan transaksi utama bila audit log terkendala
+  }
+}
 import {
   calculateMonthlyFinancialSummary,
   evaluatePaymentVerification,
@@ -126,107 +169,126 @@ export async function verifyInvoicePaymentService(
   input: VerifyPaymentInput,
   actorUserId: number,
   proofFile?: File | null,
+  actor?: FinanceActor,
 ) {
   let storedProofPath: string | null = null;
   if (proofFile && proofFile.size > 0) {
     storedProofPath = await saveProofFile(proofFile);
   }
 
-  return prisma.$transaction(async (tx) => {
-    const invoice = await tx.invoice.findUnique({
-      where: { invoice_id: invoiceId },
-      include: {
-        order: true,
-        payments: true,
-      },
-    });
-    if (!invoice) throw new NotFoundError("Invoice tidak ditemukan.");
+  let invoiceNumberForLog = `INV-${invoiceId}`;
+  let orderNumberForLog = "";
 
-    const alreadyPaid = invoice.payments.reduce(
-      (sum, p) => addMoney(sum, p.amount_paid.toString()),
-      "0.00",
-    );
-
-    const evaluation = evaluatePaymentVerification({
-      invoiceType: invoice.invoice_type,
-      totalBilled: invoice.total_billed.toString(),
-      alreadyPaid,
-      incomingAmount: toDecimalString(input.amount_paid),
-    });
-
-    const payment = await tx.invoicePayment.create({
-      data: {
-        invoice_id: invoice.invoice_id,
-        verified_by: actorUserId,
-        payment_date: input.payment_date ? new Date(input.payment_date) : new Date(),
-        term_type: evaluation.termType,
-        amount_paid: toDecimalString(input.amount_paid),
-        payment_method: input.payment_method,
-        proof_file_path: storedProofPath,
-        proof_note: input.proof_note ?? null,
-      },
-    });
-
-    const updatedInvoice = await tx.invoice.update({
-      where: { invoice_id: invoice.invoice_id },
-      data: { payment_status: evaluation.nextPaymentStatus },
-    });
-
-    let updatedOrderStatus = invoice.order.order_status;
-
-    if (
-      invoice.invoice_type === "DP_50" &&
-      evaluation.nextPaymentStatus === "DP_Terbayar" &&
-      invoice.order.order_status === "Menunggu_Pembayaran"
-    ) {
-      await tx.order.update({
-        where: { order_id: invoice.order_id },
-        data: {
-          order_status: "DP_Lunas",
-          status_logs: {
-            create: {
-              from_status: "Menunggu_Pembayaran",
-              to_status: "DP_Lunas",
-              changed_by: actorUserId,
-              note: `DP 50% pada ${invoice.invoice_number} terverifikasi; BOM & produksi dibuka.`,
-            },
-          },
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const invoice = await tx.invoice.findUnique({
+        where: { invoice_id: invoiceId },
+        include: {
+          order: true,
+          payments: true,
         },
       });
-      updatedOrderStatus = "DP_Lunas";
-    } else if (
-      invoice.invoice_type === "FULL" &&
-      evaluation.nextPaymentStatus === "Lunas" &&
-      invoice.order.order_channel === "Online" &&
-      invoice.order.order_status === "Menunggu_Pembayaran"
-    ) {
-      await tx.order.update({
-        where: { order_id: invoice.order_id },
+      if (!invoice) throw new NotFoundError("Invoice tidak ditemukan.");
+
+      invoiceNumberForLog = invoice.invoice_number;
+      orderNumberForLog = invoice.order.order_number;
+
+      const alreadyPaid = invoice.payments.reduce(
+        (sum, p) => addMoney(sum, p.amount_paid.toString()),
+        "0.00",
+      );
+
+      const evaluation = evaluatePaymentVerification({
+        invoiceType: invoice.invoice_type,
+        totalBilled: invoice.total_billed.toString(),
+        alreadyPaid,
+        incomingAmount: toDecimalString(input.amount_paid),
+      });
+
+      const payment = await tx.invoicePayment.create({
         data: {
-          order_status: "Packing",
-          status_logs: {
-            create: {
-              from_status: "Menunggu_Pembayaran",
-              to_status: "Packing",
-              changed_by: actorUserId,
-              note: `Pembayaran penuh ${invoice.invoice_number} terverifikasi; pesanan masuk antrean Packing.`,
-            },
-          },
+          invoice_id: invoice.invoice_id,
+          verified_by: actorUserId,
+          payment_date: input.payment_date ? new Date(input.payment_date) : new Date(),
+          term_type: evaluation.termType,
+          amount_paid: toDecimalString(input.amount_paid),
+          payment_method: input.payment_method,
+          proof_file_path: storedProofPath,
+          proof_note: input.proof_note ?? null,
         },
       });
-      updatedOrderStatus = "Packing";
-    }
 
-    return {
-      payment: {
-        ...payment,
-        amount_paid: toDecimalString(payment.amount_paid.toString()),
-      },
-      invoice_status: updatedInvoice.payment_status,
-      order_status: updatedOrderStatus,
-      remaining_after: evaluation.remainingAfter,
-    };
-  });
+      const updatedInvoice = await tx.invoice.update({
+        where: { invoice_id: invoice.invoice_id },
+        data: { payment_status: evaluation.nextPaymentStatus },
+      });
+
+      let updatedOrderStatus = invoice.order.order_status;
+
+      if (
+        invoice.invoice_type === "DP_50" &&
+        evaluation.nextPaymentStatus === "DP_Terbayar" &&
+        invoice.order.order_status === "Menunggu_Pembayaran"
+      ) {
+        await tx.order.update({
+          where: { order_id: invoice.order_id },
+          data: {
+            order_status: "DP_Lunas",
+            status_logs: {
+              create: {
+                from_status: "Menunggu_Pembayaran",
+                to_status: "DP_Lunas",
+                changed_by: actorUserId,
+                note: `DP 50% pada ${invoice.invoice_number} terverifikasi; BOM & produksi dibuka.`,
+              },
+            },
+          },
+        });
+        updatedOrderStatus = "DP_Lunas";
+      } else if (
+        invoice.invoice_type === "FULL" &&
+        evaluation.nextPaymentStatus === "Lunas" &&
+        invoice.order.order_channel === "Online" &&
+        invoice.order.order_status === "Menunggu_Pembayaran"
+      ) {
+        await tx.order.update({
+          where: { order_id: invoice.order_id },
+          data: {
+            order_status: "Packing",
+            status_logs: {
+              create: {
+                from_status: "Menunggu_Pembayaran",
+                to_status: "Packing",
+                changed_by: actorUserId,
+                note: `Pembayaran penuh ${invoice.invoice_number} terverifikasi; pesanan masuk antrean Packing.`,
+              },
+            },
+          },
+        });
+        updatedOrderStatus = "Packing";
+      }
+
+      return {
+        payment: {
+          ...payment,
+          amount_paid: toDecimalString(payment.amount_paid.toString()),
+        },
+        invoice_status: updatedInvoice.payment_status,
+        order_status: updatedOrderStatus,
+        remaining_after: evaluation.remainingAfter,
+      };
+    },
+    TX_OPTIONS,
+  );
+
+  await safeRecordFinanceActivity(
+    actor,
+    "VERIFY",
+    invoiceNumberForLog,
+    `Memverifikasi pembayaran Rp ${toDecimalString(input.amount_paid)} (${input.payment_method}) untuk ${orderNumberForLog}.`,
+  );
+
+  return result;
 }
 
 export async function downloadPaymentProofService(paymentId: number) {
@@ -252,8 +314,8 @@ export async function listExpensesService(query: ListExpensesQuery) {
     ...(query.date_from || query.date_to
       ? {
           expense_date: {
-            ...(query.date_from ? { gte: new Date(query.date_from) } : {}),
-            ...(query.date_to ? { lte: new Date(query.date_to) } : {}),
+            ...(query.date_from ? { gte: parseDateFilterBoundary(query.date_from, "start") } : {}),
+            ...(query.date_to ? { lte: parseDateFilterBoundary(query.date_to, "end") } : {}),
           },
         }
       : {}),
@@ -288,7 +350,11 @@ export async function listExpensesService(query: ListExpensesQuery) {
   };
 }
 
-export async function createExpenseService(input: CreateExpenseInput, actorUserId: number) {
+export async function createExpenseService(
+  input: CreateExpenseInput,
+  actorUserId: number,
+  actor?: FinanceActor,
+) {
   const saved = await prisma.expense.create({
     data: {
       po_id: input.po_id ?? null,
@@ -299,10 +365,22 @@ export async function createExpenseService(input: CreateExpenseInput, actorUserI
       amount: toDecimalString(input.amount),
     },
   });
+
+  await safeRecordFinanceActivity(
+    actor,
+    "CREATE",
+    saved.category,
+    `Mencatat biaya ${saved.category}: ${saved.description} (Rp ${toDecimalString(saved.amount.toString())}).`,
+  );
+
   return { ...saved, amount: toDecimalString(saved.amount.toString()) };
 }
 
-export async function updateExpenseService(expenseId: number, input: UpdateExpenseInput) {
+export async function updateExpenseService(
+  expenseId: number,
+  input: UpdateExpenseInput,
+  actor?: FinanceActor,
+) {
   const existing = await prisma.expense.findUnique({ where: { expense_id: expenseId } });
   if (!existing) throw new NotFoundError("Data biaya tidak ditemukan.");
 
@@ -317,14 +395,36 @@ export async function updateExpenseService(expenseId: number, input: UpdateExpen
       ...(input.amount !== undefined ? { amount: toDecimalString(input.amount) } : {}),
     },
   });
+
+  await safeRecordFinanceActivity(
+    actor,
+    "UPDATE",
+    saved.category,
+    `Memperbarui biaya #${saved.expense_id}: ${saved.description} (Rp ${toDecimalString(saved.amount.toString())}).`,
+  );
+
   return { ...saved, amount: toDecimalString(saved.amount.toString()) };
 }
 
-export async function deleteExpenseService(expenseId: number) {
+export async function deleteExpenseService(expenseId: number, actor?: FinanceActor) {
   const existing = await prisma.expense.findUnique({ where: { expense_id: expenseId } });
   if (!existing) throw new NotFoundError("Data biaya tidak ditemukan.");
 
+  if (existing.po_id !== null) {
+    throw new BadRequestError(
+      "Biaya pembelian supplier otomatis dari PO tidak dapat dihapus secara manual.",
+    );
+  }
+
   await prisma.expense.delete({ where: { expense_id: expenseId } });
+
+  await safeRecordFinanceActivity(
+    actor,
+    "CANCEL",
+    existing.category,
+    `Menghapus biaya #${existing.expense_id}: ${existing.description} (Rp ${toDecimalString(existing.amount.toString())}).`,
+  );
+
   return { expense_id: expenseId, deleted: true };
 }
 

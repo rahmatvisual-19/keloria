@@ -33,7 +33,7 @@ export const POST = withAuth<{ id: string }>(
       rawInput = await parseBody(request, verifyPaymentSchema);
     }
 
-    const result = await verifyInvoicePaymentService(id, rawInput, user.user_id, proofFile);
+    const result = await verifyInvoicePaymentService(id, rawInput, user.user_id, proofFile, user);
     return ok(result, "Pembayaran berhasil diverifikasi.");
   },
   { permission: ["FINANCE", "edit"] },

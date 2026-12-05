@@ -1,8 +1,42 @@
 import { PoStatus, Prisma } from "@prisma/client";
+import { recordActivityLog } from "@/lib/activity-log";
 import { generateDocumentNumber } from "@/lib/doc-number";
 import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { addMoney, calculateSettlement, multiplyMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+
+export interface ScmActor {
+  user_id: number;
+  full_name: string;
+  role_name: string;
+}
+
+const TX_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 20_000,
+};
+
+async function safeRecordScmActivity(
+  actor: ScmActor | undefined,
+  action: "CREATE" | "UPDATE" | "STATUS_CHANGE" | "DEACTIVATE",
+  entityRef: string,
+  description: string,
+) {
+  if (!actor) return;
+  try {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "SCM",
+      action,
+      entityRef,
+      description,
+    });
+  } catch {
+    // Jangan gagalkan transaksi utama bila audit log terkendala
+  }
+}
 import {
   assertShipmentPaymentGuard,
   assertValidOrderTransition,
@@ -36,7 +70,7 @@ export async function listMaterialsService() {
   }));
 }
 
-export async function createMaterialService(input: CreateMaterialInput) {
+export async function createMaterialService(input: CreateMaterialInput, actor?: ScmActor) {
   const saved = await prisma.material.create({
     data: {
       material_name: input.material_name,
@@ -44,10 +78,22 @@ export async function createMaterialService(input: CreateMaterialInput) {
       default_cost: toDecimalString(input.default_cost),
     },
   });
+
+  await safeRecordScmActivity(
+    actor,
+    "CREATE",
+    saved.material_name,
+    `Menambahkan bahan baku ${saved.material_name} (${saved.unit}).`,
+  );
+
   return { ...saved, default_cost: toDecimalString(saved.default_cost.toString()) };
 }
 
-export async function updateMaterialService(materialId: number, input: UpdateMaterialInput) {
+export async function updateMaterialService(
+  materialId: number,
+  input: UpdateMaterialInput,
+  actor?: ScmActor,
+) {
   const existing = await prisma.material.findUnique({ where: { material_id: materialId } });
   if (!existing) throw new NotFoundError("Bahan baku tidak ditemukan.");
 
@@ -62,10 +108,18 @@ export async function updateMaterialService(materialId: number, input: UpdateMat
       ...(input.is_active !== undefined ? { is_active: input.is_active } : {}),
     },
   });
+
+  await safeRecordScmActivity(
+    actor,
+    input.is_active === false && existing.is_active ? "DEACTIVATE" : "UPDATE",
+    saved.material_name,
+    `Memperbarui bahan baku ${saved.material_name} (${saved.unit}).`,
+  );
+
   return { ...saved, default_cost: toDecimalString(saved.default_cost.toString()) };
 }
 
-export async function deactivateMaterialService(materialId: number) {
+export async function deactivateMaterialService(materialId: number, actor?: ScmActor) {
   const existing = await prisma.material.findUnique({ where: { material_id: materialId } });
   if (!existing) throw new NotFoundError("Bahan baku tidak ditemukan.");
 
@@ -73,6 +127,14 @@ export async function deactivateMaterialService(materialId: number) {
     where: { material_id: materialId },
     data: { is_active: false },
   });
+
+  await safeRecordScmActivity(
+    actor,
+    "DEACTIVATE",
+    existing.material_name,
+    `Menonaktifkan bahan baku ${existing.material_name}.`,
+  );
+
   return { material_id: saved.material_id, is_active: saved.is_active };
 }
 
@@ -87,8 +149,8 @@ export async function listSuppliersService() {
   });
 }
 
-export async function createSupplierService(input: CreateSupplierInput) {
-  return prisma.supplier.create({
+export async function createSupplierService(input: CreateSupplierInput, actor?: ScmActor) {
+  const saved = await prisma.supplier.create({
     data: {
       supplier_name: input.supplier_name,
       contact_person: input.contact_person ?? null,
@@ -96,19 +158,41 @@ export async function createSupplierService(input: CreateSupplierInput) {
       address: input.address ?? null,
     },
   });
+
+  await safeRecordScmActivity(
+    actor,
+    "CREATE",
+    saved.supplier_name,
+    `Menambahkan supplier baru ${saved.supplier_name}.`,
+  );
+
+  return saved;
 }
 
-export async function updateSupplierService(supplierId: number, input: UpdateSupplierInput) {
+export async function updateSupplierService(
+  supplierId: number,
+  input: UpdateSupplierInput,
+  actor?: ScmActor,
+) {
   const existing = await prisma.supplier.findUnique({ where: { supplier_id: supplierId } });
   if (!existing) throw new NotFoundError("Supplier tidak ditemukan.");
 
-  return prisma.supplier.update({
+  const saved = await prisma.supplier.update({
     where: { supplier_id: supplierId },
     data: input,
   });
+
+  await safeRecordScmActivity(
+    actor,
+    input.is_active === false && existing.is_active ? "DEACTIVATE" : "UPDATE",
+    saved.supplier_name,
+    `Memperbarui data supplier ${saved.supplier_name}.`,
+  );
+
+  return saved;
 }
 
-export async function deactivateSupplierService(supplierId: number) {
+export async function deactivateSupplierService(supplierId: number, actor?: ScmActor) {
   const existing = await prisma.supplier.findUnique({ where: { supplier_id: supplierId } });
   if (!existing) throw new NotFoundError("Supplier tidak ditemukan.");
 
@@ -116,7 +200,73 @@ export async function deactivateSupplierService(supplierId: number) {
     where: { supplier_id: supplierId },
     data: { is_active: false },
   });
+
+  await safeRecordScmActivity(
+    actor,
+    "DEACTIVATE",
+    existing.supplier_name,
+    `Menonaktifkan supplier ${existing.supplier_name}.`,
+  );
+
   return { supplier_id: saved.supplier_id, is_active: saved.is_active };
+}
+
+// ============================================================================
+// 2B. DAFTAR ORDER UNTUK PAPAN PRODUKSI & KALKULATOR BOM SCM
+// ============================================================================
+
+export async function listScmOrdersService() {
+  const rows = await prisma.order.findMany({
+    where: {
+      order_status: { not: "Dibatalkan" },
+    },
+    include: {
+      customer: { select: { customer_id: true, customer_name: true, customer_type: true } },
+      items: {
+        include: {
+          product: { select: { product_id: true, sku_code: true, product_name: true } },
+        },
+      },
+      invoices: {
+        select: {
+          invoice_id: true,
+          invoice_number: true,
+          invoice_type: true,
+          payment_status: true,
+        },
+      },
+    },
+    orderBy: { order_date: "desc" },
+    take: 150,
+  });
+
+  return rows.map((o) => {
+    const finalInvoice = o.invoices.find((inv) =>
+      o.order_channel === "PO_Besar"
+        ? inv.invoice_type === "PELUNASAN"
+        : inv.invoice_type === "FULL",
+    );
+    return {
+      order_id: o.order_id,
+      order_number: o.order_number,
+      order_date: o.order_date.toISOString(),
+      order_channel: o.order_channel,
+      order_status: o.order_status,
+      shipping_cost: toDecimalString(o.shipping_cost.toString()),
+      total_amount: toDecimalString(o.total_amount.toString()),
+      quarantine_doc_number: o.quarantine_doc_number,
+      tracking_number: o.tracking_number,
+      settlement_paid: finalInvoice?.payment_status === "Lunas",
+      customer: o.customer,
+      items: o.items.map((it) => ({
+        order_item_id: it.order_item_id,
+        product_id: it.product_id,
+        qty: it.qty,
+        sku_code: it.product.sku_code,
+        product_name: it.product.product_name,
+      })),
+    };
+  });
 }
 
 // ============================================================================
@@ -236,58 +386,72 @@ export async function listPurchaseOrdersService(query: ListPoQuery) {
 export async function createPurchaseOrderService(
   input: CreatePurchaseOrderInput,
   actorUserId: number,
+  actor?: ScmActor,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const order = await tx.order.findUnique({ where: { order_id: input.order_id } });
-    if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
-    if (order.order_status === "Menunggu_Pembayaran" || order.order_status === "Dibatalkan") {
-      throw new BadRequestError(
-        "PO supplier hanya dapat dibuat untuk order dengan DP 50% terverifikasi.",
-      );
-    }
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const order = await tx.order.findUnique({ where: { order_id: input.order_id } });
+      if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
+      if (order.order_status === "Menunggu_Pembayaran" || order.order_status === "Dibatalkan") {
+        throw new BadRequestError(
+          "PO supplier hanya dapat dibuat untuk order dengan DP 50% terverifikasi.",
+        );
+      }
 
-    const supplier = await tx.supplier.findUnique({ where: { supplier_id: input.supplier_id } });
-    if (!supplier || !supplier.is_active) {
-      throw new BadRequestError("Supplier tidak ditemukan atau berstatus nonaktif.");
-    }
+      const supplier = await tx.supplier.findUnique({ where: { supplier_id: input.supplier_id } });
+      if (!supplier || !supplier.is_active) {
+        throw new BadRequestError("Supplier tidak ditemukan atau berstatus nonaktif.");
+      }
 
-    let totalCost = "0.00";
-    const builtItems = input.items.map((it) => {
-      const pkg = toDecimalString(it.package_cost);
-      const subtotal = multiplyMoney(pkg, it.qty_ordered);
-      totalCost = addMoney(totalCost, subtotal);
+      let totalCost = "0.00";
+      const builtItems = input.items.map((it) => {
+        const pkg = toDecimalString(it.package_cost);
+        const subtotal = multiplyMoney(pkg, it.qty_ordered);
+        totalCost = addMoney(totalCost, subtotal);
+        return {
+          material_id: it.material_id,
+          qty_ordered: it.qty_ordered.toFixed(4),
+          unit: it.unit,
+          package_cost: pkg,
+          subtotal_cost: subtotal,
+        };
+      });
+
+      const poNumber = await generateDocumentNumber(tx, "PO");
+
+      const po = await tx.purchaseOrder.create({
+        data: {
+          po_number: poNumber,
+          order_id: input.order_id,
+          supplier_id: input.supplier_id,
+          created_by: actorUserId,
+          total_cost: totalCost,
+          po_status: "Dipesan",
+          items: { create: builtItems },
+        },
+        include: {
+          supplier: true,
+          order: { select: { order_number: true } },
+          items: { include: { material: true } },
+        },
+      });
+
       return {
-        material_id: it.material_id,
-        qty_ordered: it.qty_ordered.toFixed(4),
-        unit: it.unit,
-        package_cost: pkg,
-        subtotal_cost: subtotal,
+        ...po,
+        total_cost: toDecimalString(po.total_cost.toString()),
       };
-    });
+    },
+    TX_OPTIONS,
+  );
 
-    const poNumber = await generateDocumentNumber(tx, "PO");
+  await safeRecordScmActivity(
+    actor,
+    "CREATE",
+    result.po_number,
+    `Membuat PO Supplier ke ${result.supplier.supplier_name} untuk ${result.order.order_number} senilai Rp ${result.total_cost}.`,
+  );
 
-    const po = await tx.purchaseOrder.create({
-      data: {
-        po_number: poNumber,
-        order_id: input.order_id,
-        supplier_id: input.supplier_id,
-        created_by: actorUserId,
-        total_cost: totalCost,
-        po_status: "Dipesan",
-        items: { create: builtItems },
-      },
-      include: {
-        supplier: true,
-        items: { include: { material: true } },
-      },
-    });
-
-    return {
-      ...po,
-      total_cost: toDecimalString(po.total_cost.toString()),
-    };
-  });
+  return result;
 }
 
 /**
@@ -299,45 +463,66 @@ export async function updatePoStatusService(
   poId: number,
   input: UpdatePoStatusInput,
   actorUserId: number,
+  actor?: ScmActor,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const po = await tx.purchaseOrder.findUnique({
-      where: { po_id: poId },
-      include: { supplier: true },
-    });
-    if (!po) throw new NotFoundError("PO supplier tidak ditemukan.");
+  let supplierName = "";
+  let totalCostStr = "0.00";
 
-    assertValidPoTransition(po.po_status, input.po_status);
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const po = await tx.purchaseOrder.findUnique({
+        where: { po_id: poId },
+        include: { supplier: true },
+      });
+      if (!po) throw new NotFoundError("PO supplier tidak ditemukan.");
 
-    const updated = await tx.purchaseOrder.update({
-      where: { po_id: poId },
-      data: { po_status: input.po_status },
-    });
+      supplierName = po.supplier.supplier_name;
+      totalCostStr = toDecimalString(po.total_cost.toString());
 
-    let expenseCreated = false;
-    if (input.po_status === "Diterima") {
-      const existingExpense = await tx.expense.findUnique({ where: { po_id: poId } });
-      if (!existingExpense) {
-        await tx.expense.create({
-          data: {
-            po_id: poId,
-            recorded_by: actorUserId,
-            category: "Pembelian_Supplier",
-            description: `Penerimaan bahan baku ${po.po_number} (${po.supplier.supplier_name})`,
-            amount: po.total_cost,
-          },
-        });
-        expenseCreated = true;
+      assertValidPoTransition(po.po_status, input.po_status);
+
+      const updated = await tx.purchaseOrder.update({
+        where: { po_id: poId },
+        data: { po_status: input.po_status },
+      });
+
+      let expenseCreated = false;
+      if (input.po_status === "Diterima") {
+        const existingExpense = await tx.expense.findUnique({ where: { po_id: poId } });
+        if (!existingExpense) {
+          await tx.expense.create({
+            data: {
+              po_id: poId,
+              recorded_by: actorUserId,
+              category: "Pembelian_Supplier",
+              description: `Penerimaan bahan baku ${po.po_number} (${po.supplier.supplier_name})`,
+              amount: po.total_cost,
+            },
+          });
+          expenseCreated = true;
+        }
       }
-    }
 
-    return {
-      po_id: updated.po_id,
-      po_number: updated.po_number,
-      po_status: updated.po_status,
-      expense_auto_created: expenseCreated,
-    };
-  });
+      return {
+        po_id: updated.po_id,
+        po_number: updated.po_number,
+        po_status: updated.po_status,
+        expense_auto_created: expenseCreated,
+      };
+    },
+    TX_OPTIONS,
+  );
+
+  await safeRecordScmActivity(
+    actor,
+    "STATUS_CHANGE",
+    result.po_number,
+    result.po_status === "Diterima"
+      ? `Menandai PO ${result.po_number} (${supplierName}) Diterima; biaya Pembelian Supplier Rp ${totalCostStr} tercatat otomatis.`
+      : `Menandai PO ${result.po_number} berstatus ${result.po_status}.`,
+  );
+
+  return result;
 }
 
 export async function getPurchaseOrderForPdfService(poId: number) {
@@ -362,98 +547,119 @@ export async function advanceOrderStatusService(
   orderId: number,
   input: AdvanceOrderStatusInput,
   actorUserId: number,
+  actor?: ScmActor,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const order = await tx.order.findUnique({
-      where: { order_id: orderId },
-      include: { invoices: true },
-    });
-    if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
+  let prevStatus = "";
 
-    assertValidOrderTransition(order.order_channel, order.order_status, input.to_status);
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { order_id: orderId },
+        include: { invoices: true },
+      });
+      if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
 
-    // Guard pengiriman: cek apakah invoice pelunasan (B2B) atau invoice FULL (B2C) sudah Lunas
-    const finalInvoice = order.invoices.find((inv) =>
-      order.order_channel === "PO_Besar"
-        ? inv.invoice_type === "PELUNASAN"
-        : inv.invoice_type === "FULL",
-    );
-    assertShipmentPaymentGuard(input.to_status, finalInvoice?.payment_status === "Lunas");
+      prevStatus = order.order_status;
 
-    const nextShippingCost =
-      input.shipping_cost !== undefined
-        ? toDecimalString(input.shipping_cost)
-        : toDecimalString(order.shipping_cost.toString());
+      assertValidOrderTransition(order.order_channel, order.order_status, input.to_status);
 
-    const updatedOrder = await tx.order.update({
-      where: { order_id: orderId },
-      data: {
-        order_status: input.to_status,
-        ...(input.to_status === "Karantina" && input.quarantine_doc_number !== undefined
-          ? { quarantine_doc_number: input.quarantine_doc_number }
-          : {}),
-        ...(input.to_status === "Siap_Kirim" && input.shipping_cost !== undefined
-          ? { shipping_cost: nextShippingCost }
-          : {}),
-        ...(input.to_status === "Dikirim" && input.tracking_number !== undefined
-          ? { tracking_number: input.tracking_number }
-          : {}),
-        status_logs: {
-          create: {
-            from_status: order.order_status,
-            to_status: input.to_status,
-            changed_by: actorUserId,
-            note:
-              input.note ??
-              `Status diperbarui dari ${order.order_status.replaceAll("_", " ")} ke ${input.to_status.replaceAll("_", " ")}.`,
+      // Guard pengiriman: cek apakah invoice pelunasan (B2B) atau invoice FULL (B2C) sudah Lunas
+      const finalInvoice = order.invoices.find((inv) =>
+        order.order_channel === "PO_Besar"
+          ? inv.invoice_type === "PELUNASAN"
+          : inv.invoice_type === "FULL",
+      );
+      assertShipmentPaymentGuard(input.to_status, finalInvoice?.payment_status === "Lunas");
+
+      const nextShippingCost =
+        input.shipping_cost !== undefined
+          ? toDecimalString(input.shipping_cost)
+          : toDecimalString(order.shipping_cost.toString());
+
+      const updatedOrder = await tx.order.update({
+        where: { order_id: orderId },
+        data: {
+          order_status: input.to_status,
+          ...(input.to_status === "Karantina" && input.quarantine_doc_number !== undefined
+            ? { quarantine_doc_number: input.quarantine_doc_number }
+            : {}),
+          ...(input.to_status === "Siap_Kirim" && input.shipping_cost !== undefined
+            ? { shipping_cost: nextShippingCost }
+            : {}),
+          ...(input.to_status === "Dikirim" && input.tracking_number !== undefined
+            ? { tracking_number: input.tracking_number }
+            : {}),
+          status_logs: {
+            create: {
+              from_status: order.order_status,
+              to_status: input.to_status,
+              changed_by: actorUserId,
+              note:
+                input.note ??
+                `Status diperbarui dari ${order.order_status.replaceAll("_", " ")} ke ${input.to_status.replaceAll("_", " ")}.`,
+            },
           },
         },
-      },
-    });
+      });
 
-    // Aturan bisnis #7: saat order B2B masuk Siap_Kirim, terbitkan Invoice Pelunasan otomatis
-    let settlementInvoice = null;
-    if (order.order_channel === "PO_Besar" && input.to_status === "Siap_Kirim") {
-      const existingSettlement = order.invoices.find((i) => i.invoice_type === "PELUNASAN");
-      if (!existingSettlement) {
-        const dpInvoice = order.invoices.find((i) => i.invoice_type === "DP_50");
-        const dpAmount = dpInvoice ? dpInvoice.total_billed.toString() : "0.00";
-        const settlementTotal = calculateSettlement(
-          order.total_amount.toString(),
-          dpAmount,
-          nextShippingCost,
-        );
-        const invNumber = await generateDocumentNumber(tx, "INV");
+      // Aturan bisnis #7: saat order B2B masuk Siap_Kirim, terbitkan Invoice Pelunasan otomatis
+      let settlementInvoice = null;
+      if (order.order_channel === "PO_Besar" && input.to_status === "Siap_Kirim") {
+        const existingSettlement = order.invoices.find((i) => i.invoice_type === "PELUNASAN");
+        if (!existingSettlement) {
+          const dpInvoice = order.invoices.find((i) => i.invoice_type === "DP_50");
+          const dpAmount = dpInvoice ? dpInvoice.total_billed.toString() : "0.00";
+          const settlementTotal = calculateSettlement(
+            order.total_amount.toString(),
+            dpAmount,
+            nextShippingCost,
+          );
+          const invNumber = await generateDocumentNumber(tx, "INV");
 
-        settlementInvoice = await tx.invoice.create({
-          data: {
-            invoice_number: invNumber,
-            order_id: order.order_id,
-            invoice_type: "PELUNASAN",
-            total_billed: settlementTotal,
-            shipping_cost_billed: nextShippingCost,
-            payment_status: "Belum_Bayar",
-          },
-        });
+          settlementInvoice = await tx.invoice.create({
+            data: {
+              invoice_number: invNumber,
+              order_id: order.order_id,
+              invoice_type: "PELUNASAN",
+              total_billed: settlementTotal,
+              shipping_cost_billed: nextShippingCost,
+              payment_status: "Belum_Bayar",
+            },
+          });
+        }
       }
-    }
 
-    return {
-      order_id: updatedOrder.order_id,
-      order_number: updatedOrder.order_number,
-      order_status: updatedOrder.order_status,
-      shipping_cost: toDecimalString(updatedOrder.shipping_cost.toString()),
-      quarantine_doc_number: updatedOrder.quarantine_doc_number,
-      tracking_number: updatedOrder.tracking_number,
-      settlement_invoice: settlementInvoice
-        ? {
-            invoice_id: settlementInvoice.invoice_id,
-            invoice_number: settlementInvoice.invoice_number,
-            total_billed: toDecimalString(settlementInvoice.total_billed.toString()),
-          }
-        : null,
-    };
-  });
+      return {
+        order_id: updatedOrder.order_id,
+        order_number: updatedOrder.order_number,
+        order_status: updatedOrder.order_status,
+        shipping_cost: toDecimalString(updatedOrder.shipping_cost.toString()),
+        quarantine_doc_number: updatedOrder.quarantine_doc_number,
+        tracking_number: updatedOrder.tracking_number,
+        settlement_invoice: settlementInvoice
+          ? {
+              invoice_id: settlementInvoice.invoice_id,
+              invoice_number: settlementInvoice.invoice_number,
+              total_billed: toDecimalString(settlementInvoice.total_billed.toString()),
+            }
+          : null,
+      };
+    },
+    TX_OPTIONS,
+  );
+
+  await safeRecordScmActivity(
+    actor,
+    "STATUS_CHANGE",
+    result.order_number,
+    `Memindahkan status ${prevStatus.replaceAll("_", " ")} → ${result.order_status.replaceAll("_", " ")}${
+      result.settlement_invoice
+        ? ` (${result.settlement_invoice.invoice_number} terbit otomatis)`
+        : ""
+    }.`,
+  );
+
+  return result;
 }
 
 // ============================================================================
@@ -485,7 +691,10 @@ export async function getStockAlertsService() {
   };
 }
 
-export async function recordStockPreparationService(input: StockPreparationInput) {
+export async function recordStockPreparationService(
+  input: StockPreparationInput,
+  actor?: ScmActor,
+) {
   const existing = await prisma.product.findUnique({ where: { product_id: input.product_id } });
   if (!existing || !existing.is_active) {
     throw new NotFoundError("Produk tidak ditemukan atau nonaktif.");
@@ -495,6 +704,15 @@ export async function recordStockPreparationService(input: StockPreparationInput
     where: { product_id: input.product_id },
     data: { stock_online: { increment: input.qty_added } },
   });
+
+  await safeRecordScmActivity(
+    actor,
+    "UPDATE",
+    updated.sku_code,
+    `Menambah stok online +${input.qty_added} ${updated.unit} untuk ${updated.product_name}${
+      input.note ? ` (${input.note})` : ""
+    }.`,
+  );
 
   return {
     product_id: updated.product_id,

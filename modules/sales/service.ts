@@ -1,8 +1,51 @@
 import { OrderChannel, OrderStatus, Prisma } from "@prisma/client";
+import { recordActivityLog } from "@/lib/activity-log";
 import { generateDocumentNumber } from "@/lib/doc-number";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+
+export interface SalesActor {
+  user_id: number;
+  full_name: string;
+  role_name: string;
+}
+
+const TX_OPTIONS = {
+  maxWait: 10_000,
+  timeout: 20_000,
+};
+
+async function safeRecordSalesActivity(
+  actor: SalesActor | undefined,
+  action: "CREATE" | "UPDATE" | "CANCEL" | "DEACTIVATE",
+  entityRef: string,
+  description: string,
+) {
+  if (!actor) return;
+  try {
+    await recordActivityLog({
+      userId: actor.user_id,
+      actorName: actor.full_name,
+      actorRole: actor.role_name,
+      moduleCode: "SALES",
+      action,
+      entityRef,
+      description,
+    });
+  } catch {
+    // Jangan gagalkan transaksi utama bila pencatatan log aktivitas terkendala
+  }
+}
+
+function parseDateFilterBoundary(value: string, boundary: "start" | "end"): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(
+      boundary === "start" ? `${value}T00:00:00.000+07:00` : `${value}T23:59:59.999+07:00`,
+    );
+  }
+  return new Date(value);
+}
 import {
   assertOrderCancellable,
   computeOrderTotals,
@@ -102,11 +145,20 @@ export async function getProductDetailService(productId: number) {
   };
 }
 
-export async function createProductService(input: CreateProductInput) {
+export async function createProductService(input: CreateProductInput, actor?: SalesActor) {
+  const cleanSku = input.sku_code.trim().toUpperCase();
+  const duplicate = await prisma.product.findUnique({
+    where: { sku_code: cleanSku },
+    select: { product_id: true },
+  });
+  if (duplicate) {
+    throw new ConflictError(`Kode SKU '${cleanSku}' sudah digunakan oleh produk lain.`);
+  }
+
   const created = await prisma.$transaction(async (tx) => {
     const product = await tx.product.create({
       data: {
-        sku_code: input.sku_code,
+        sku_code: cleanSku,
         product_name: input.product_name,
         variant_size: input.variant_size ?? null,
         category: input.category,
@@ -129,18 +181,56 @@ export async function createProductService(input: CreateProductInput) {
       include: { bom_items: { include: { material: true } } },
     });
 
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "SALES",
+          action: "CREATE",
+          entityRef: product.sku_code,
+          description: `Menambahkan produk baru ${product.product_name}${product.variant_size ? ` (${product.variant_size})` : ""}.`,
+        },
+        tx,
+      );
+    }
+
     return product;
   });
 
   return {
     ...created,
     unit_price: toDecimalString(created.unit_price.toString()),
+    is_low_stock: created.stock_online <= created.min_stock_threshold,
+    bom_items: created.bom_items.map((b) => ({
+      bom_id: b.bom_id,
+      material_id: b.material_id,
+      material_name: b.material.material_name,
+      unit: b.material.unit,
+      qty_per_unit: Number(b.qty_per_unit),
+    })),
   };
 }
 
-export async function updateProductService(productId: number, input: UpdateProductInput) {
+export async function updateProductService(
+  productId: number,
+  input: UpdateProductInput,
+  actor?: SalesActor,
+) {
   const existing = await prisma.product.findUnique({ where: { product_id: productId } });
   if (!existing) throw new NotFoundError("Produk tidak ditemukan.");
+
+  const nextSku = input.sku_code !== undefined ? input.sku_code.trim().toUpperCase() : undefined;
+  if (nextSku && nextSku !== existing.sku_code) {
+    const duplicate = await prisma.product.findUnique({
+      where: { sku_code: nextSku },
+      select: { product_id: true },
+    });
+    if (duplicate) {
+      throw new ConflictError(`Kode SKU '${nextSku}' sudah digunakan oleh produk lain.`);
+    }
+  }
 
   const updated = await prisma.$transaction(async (tx) => {
     if (input.bom_items !== undefined) {
@@ -156,10 +246,10 @@ export async function updateProductService(productId: number, input: UpdateProdu
       }
     }
 
-    return tx.product.update({
+    const saved = await tx.product.update({
       where: { product_id: productId },
       data: {
-        ...(input.sku_code !== undefined ? { sku_code: input.sku_code } : {}),
+        ...(nextSku !== undefined ? { sku_code: nextSku } : {}),
         ...(input.product_name !== undefined ? { product_name: input.product_name } : {}),
         ...(input.variant_size !== undefined ? { variant_size: input.variant_size } : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
@@ -175,22 +265,72 @@ export async function updateProductService(productId: number, input: UpdateProdu
       },
       include: { bom_items: { include: { material: true } } },
     });
+
+    if (actor) {
+      const action =
+        input.is_active === false && existing.is_active ? "DEACTIVATE" : "UPDATE";
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "SALES",
+          action,
+          entityRef: saved.sku_code,
+          description:
+            action === "DEACTIVATE"
+              ? `Menonaktifkan produk ${saved.product_name}.`
+              : `Memperbarui data produk ${saved.product_name}${input.bom_items !== undefined ? " beserta komposisi BOM" : ""}.`,
+        },
+        tx,
+      );
+    }
+
+    return saved;
   });
 
   return {
     ...updated,
     unit_price: toDecimalString(updated.unit_price.toString()),
+    is_low_stock: updated.stock_online <= updated.min_stock_threshold,
+    bom_items: updated.bom_items.map((b) => ({
+      bom_id: b.bom_id,
+      material_id: b.material_id,
+      material_name: b.material.material_name,
+      unit: b.material.unit,
+      qty_per_unit: Number(b.qty_per_unit),
+    })),
   };
 }
 
-export async function deactivateProductService(productId: number) {
+export async function deactivateProductService(productId: number, actor?: SalesActor) {
   const existing = await prisma.product.findUnique({ where: { product_id: productId } });
   if (!existing) throw new NotFoundError("Produk tidak ditemukan.");
 
-  const updated = await prisma.product.update({
-    where: { product_id: productId },
-    data: { is_active: false },
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.product.update({
+      where: { product_id: productId },
+      data: { is_active: false },
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "SALES",
+          action: "DEACTIVATE",
+          entityRef: saved.sku_code,
+          description: `Menonaktifkan produk ${saved.product_name} (soft-delete).`,
+        },
+        tx,
+      );
+    }
+
+    return saved;
   });
+
   return { product_id: updated.product_id, is_active: updated.is_active };
 }
 
@@ -258,35 +398,102 @@ export async function getCustomerDetailService(customerId: number) {
   };
 }
 
-export async function createCustomerService(input: CreateCustomerInput) {
-  return prisma.customer.create({
-    data: {
-      customer_name: input.customer_name,
-      customer_type: input.customer_type,
-      default_phone: input.default_phone ?? null,
-      default_address: input.default_address ?? null,
-    },
+export async function createCustomerService(input: CreateCustomerInput, actor?: SalesActor) {
+  return prisma.$transaction(async (tx) => {
+    const customer = await tx.customer.create({
+      data: {
+        customer_name: input.customer_name,
+        customer_type: input.customer_type,
+        default_phone: input.default_phone ?? null,
+        default_address: input.default_address ?? null,
+      },
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "SALES",
+          action: "CREATE",
+          entityRef: customer.customer_name,
+          description: `Menambahkan pelanggan baru ${customer.customer_name} (${customer.customer_type}).`,
+        },
+        tx,
+      );
+    }
+
+    return customer;
   });
 }
 
-export async function updateCustomerService(customerId: number, input: UpdateCustomerInput) {
+export async function updateCustomerService(
+  customerId: number,
+  input: UpdateCustomerInput,
+  actor?: SalesActor,
+) {
   const existing = await prisma.customer.findUnique({ where: { customer_id: customerId } });
   if (!existing) throw new NotFoundError("Pelanggan tidak ditemukan.");
 
-  return prisma.customer.update({
-    where: { customer_id: customerId },
-    data: input,
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.customer.update({
+      where: { customer_id: customerId },
+      data: input,
+    });
+
+    if (actor) {
+      const action =
+        input.is_active === false && existing.is_active ? "DEACTIVATE" : "UPDATE";
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "SALES",
+          action,
+          entityRef: updated.customer_name,
+          description:
+            action === "DEACTIVATE"
+              ? `Menonaktifkan pelanggan ${updated.customer_name}.`
+              : `Memperbarui data pelanggan ${updated.customer_name} (${updated.customer_type}).`,
+        },
+        tx,
+      );
+    }
+
+    return updated;
   });
 }
 
-export async function deactivateCustomerService(customerId: number) {
+export async function deactivateCustomerService(customerId: number, actor?: SalesActor) {
   const existing = await prisma.customer.findUnique({ where: { customer_id: customerId } });
   if (!existing) throw new NotFoundError("Pelanggan tidak ditemukan.");
 
-  const updated = await prisma.customer.update({
-    where: { customer_id: customerId },
-    data: { is_active: false },
+  const updated = await prisma.$transaction(async (tx) => {
+    const saved = await tx.customer.update({
+      where: { customer_id: customerId },
+      data: { is_active: false },
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "SALES",
+          action: "DEACTIVATE",
+          entityRef: saved.customer_name,
+          description: `Menonaktifkan pelanggan ${saved.customer_name} (soft-delete).`,
+        },
+        tx,
+      );
+    }
+
+    return saved;
   });
+
   return { customer_id: updated.customer_id, is_active: updated.is_active };
 }
 
@@ -306,8 +513,8 @@ export async function listOrdersService(query: ListOrdersQuery) {
     ...(query.date_from || query.date_to
       ? {
           order_date: {
-            ...(query.date_from ? { gte: new Date(query.date_from) } : {}),
-            ...(query.date_to ? { lte: new Date(query.date_to) } : {}),
+            ...(query.date_from ? { gte: parseDateFilterBoundary(query.date_from, "start") } : {}),
+            ...(query.date_to ? { lte: parseDateFilterBoundary(query.date_to, "end") } : {}),
           },
         }
       : {}),
@@ -426,125 +633,147 @@ export async function getOrderDetailService(orderId: number) {
  * - Menerbitkan Invoice DP 50% (B2B) atau Invoice FULL (B2C) otomatis.
  * - Mencatat riwayat awal di `order_status_logs`.
  */
-export async function createOrderService(input: CreateOrderInput, actorUserId: number) {
+export async function createOrderService(
+  input: CreateOrderInput,
+  actorUserId: number,
+  actor?: SalesActor,
+) {
   const channel = normalizeOrderChannel(input.order_channel);
   const paymentScheme = resolvePaymentScheme(channel);
 
-  return prisma.$transaction(async (tx) => {
-    const customer = await tx.customer.findUnique({
+  // Gabungkan item produk duplikat jika ada dalam satu permintaan
+  const qtyByProduct = new Map<number, number>();
+  for (const item of input.items) {
+    qtyByProduct.set(item.product_id, (qtyByProduct.get(item.product_id) ?? 0) + item.qty);
+  }
+  const productIds = Array.from(qtyByProduct.keys());
+
+  // Baca data pelanggan & produk secara paralel sebelum membuka transaksi
+  // agar durasi interactive transaction terhadap remote PostgreSQL/Supabase tetap singkat.
+  const [customer, dbProducts] = await Promise.all([
+    prisma.customer.findUnique({
       where: { customer_id: input.customer_id },
-    });
-    if (!customer || !customer.is_active) {
-      throw new BadRequestError("Pelanggan tidak ditemukan atau berstatus nonaktif.");
-    }
-
-    // Gabungkan item produk duplikat jika ada dalam satu permintaan
-    const qtyByProduct = new Map<number, number>();
-    for (const item of input.items) {
-      qtyByProduct.set(item.product_id, (qtyByProduct.get(item.product_id) ?? 0) + item.qty);
-    }
-
-    const productIds = Array.from(qtyByProduct.keys());
-    const dbProducts = await tx.product.findMany({
+    }),
+    prisma.product.findMany({
       where: { product_id: { in: productIds }, is_active: true },
-    });
+    }),
+  ]);
 
-    if (dbProducts.length !== productIds.length) {
-      throw new BadRequestError("Sebagian produk tidak ditemukan atau berstatus nonaktif.");
-    }
+  if (!customer || !customer.is_active) {
+    throw new BadRequestError("Pelanggan tidak ditemukan atau berstatus nonaktif.");
+  }
+  if (dbProducts.length !== productIds.length) {
+    throw new BadRequestError("Sebagian produk tidak ditemukan atau berstatus nonaktif.");
+  }
 
-    // Jika B2C (Online): kurangi stok online secara atomik dengan syarat stock_online >= qty
-    if (channel === "Online") {
-      for (const prod of dbProducts) {
-        const requestedQty = qtyByProduct.get(prod.product_id)!;
-        const result = await tx.product.updateMany({
-          where: {
-            product_id: prod.product_id,
-            is_active: true,
-            stock_online: { gte: requestedQty },
-          },
-          data: {
-            stock_online: { decrement: requestedQty },
-          },
-        });
+  const totals = computeOrderTotals(
+    dbProducts.map((p) => ({
+      product_id: p.product_id,
+      qty: qtyByProduct.get(p.product_id)!,
+      unit_price: p.unit_price.toString(),
+    })),
+    toDecimalString(input.shipping_cost),
+    channel,
+  );
 
-        if (result.count === 0) {
-          throw new ConflictError(
-            `Stok online produk '${prod.product_name}' tidak mencukupi (tersedia: ${prod.stock_online}, diminta: ${requestedQty}).`,
-          );
+  const result = await prisma.$transaction(
+    async (tx) => {
+      // Jika B2C (Online): kurangi stok online secara atomik dengan syarat stock_online >= qty
+      if (channel === "Online") {
+        for (const prod of dbProducts) {
+          const requestedQty = qtyByProduct.get(prod.product_id)!;
+          const updatedStock = await tx.product.updateMany({
+            where: {
+              product_id: prod.product_id,
+              is_active: true,
+              stock_online: { gte: requestedQty },
+            },
+            data: {
+              stock_online: { decrement: requestedQty },
+            },
+          });
+
+          if (updatedStock.count === 0) {
+            throw new ConflictError(
+              `Stok online produk '${prod.product_name}' tidak mencukupi (tersedia: ${prod.stock_online}, diminta: ${requestedQty}).`,
+            );
+          }
         }
       }
-    }
 
-    const totals = computeOrderTotals(
-      dbProducts.map((p) => ({
-        product_id: p.product_id,
-        qty: qtyByProduct.get(p.product_id)!,
-        unit_price: p.unit_price.toString(),
-      })),
-      toDecimalString(input.shipping_cost),
-      channel,
-    );
+      const [orderNumber, invoiceNumber] = await Promise.all([
+        generateDocumentNumber(tx, "ORD"),
+        generateDocumentNumber(tx, "INV"),
+      ]);
 
-    const orderNumber = await generateDocumentNumber(tx, "ORD");
-    const invoiceNumber = await generateDocumentNumber(tx, "INV");
-
-    const order = await tx.order.create({
-      data: {
-        order_number: orderNumber,
-        customer_id: input.customer_id,
-        created_by: actorUserId,
-        order_channel: channel,
-        payment_scheme: paymentScheme,
-        recipient_name: input.recipient_name,
-        recipient_phone: input.recipient_phone,
-        shipping_address: input.shipping_address,
-        shipping_cost: totals.shipping_cost,
-        total_amount: totals.total_amount,
-        order_status: "Menunggu_Pembayaran",
-        items: {
-          create: totals.items,
-        },
-        status_logs: {
-          create: {
-            from_status: null,
-            to_status: "Menunggu_Pembayaran",
-            changed_by: actorUserId,
-            note:
-              input.note ??
-              (channel === "PO_Besar"
-                ? `PO B2B dibuat; Invoice DP 50% (${invoiceNumber}) terbit otomatis.`
-                : `Order B2C dibuat; stok online dikurangi & Invoice FULL (${invoiceNumber}) terbit otomatis.`),
+      const order = await tx.order.create({
+        data: {
+          order_number: orderNumber,
+          customer_id: input.customer_id,
+          created_by: actorUserId,
+          order_channel: channel,
+          payment_scheme: paymentScheme,
+          recipient_name: input.recipient_name,
+          recipient_phone: input.recipient_phone,
+          shipping_address: input.shipping_address,
+          shipping_cost: totals.shipping_cost,
+          total_amount: totals.total_amount,
+          order_status: "Menunggu_Pembayaran",
+          items: {
+            create: totals.items,
+          },
+          status_logs: {
+            create: {
+              from_status: null,
+              to_status: "Menunggu_Pembayaran",
+              changed_by: actorUserId,
+              note:
+                input.note ??
+                (channel === "PO_Besar"
+                  ? `PO B2B dibuat; Invoice DP 50% (${invoiceNumber}) terbit otomatis.`
+                  : `Order B2C dibuat; stok online dikurangi & Invoice FULL (${invoiceNumber}) terbit otomatis.`),
+            },
+          },
+          invoices: {
+            create: {
+              invoice_number: invoiceNumber,
+              invoice_type: totals.initial_invoice_type,
+              total_billed: totals.initial_invoice_billed,
+              shipping_cost_billed: channel === "Online" ? totals.shipping_cost : "0.00",
+              payment_status: "Belum_Bayar",
+            },
           },
         },
-      },
-      include: { items: true },
-    });
+        include: { items: true, invoices: true },
+      });
 
-    const invoice = await tx.invoice.create({
-      data: {
-        invoice_number: invoiceNumber,
-        order_id: order.order_id,
-        invoice_type: totals.initial_invoice_type,
-        total_billed: totals.initial_invoice_billed,
-        shipping_cost_billed: channel === "Online" ? totals.shipping_cost : "0.00",
-        payment_status: "Belum_Bayar",
-      },
-    });
+      const invoice = order.invoices[0]!;
 
-    return {
-      order: {
-        ...order,
-        shipping_cost: toDecimalString(order.shipping_cost.toString()),
-        total_amount: toDecimalString(order.total_amount.toString()),
-      },
-      invoice: {
-        ...invoice,
-        total_billed: toDecimalString(invoice.total_billed.toString()),
-        shipping_cost_billed: toDecimalString(invoice.shipping_cost_billed.toString()),
-      },
-    };
-  });
+      return {
+        order: {
+          ...order,
+          shipping_cost: toDecimalString(order.shipping_cost.toString()),
+          total_amount: toDecimalString(order.total_amount.toString()),
+        },
+        invoice: {
+          ...invoice,
+          total_billed: toDecimalString(invoice.total_billed.toString()),
+          shipping_cost_billed: toDecimalString(invoice.shipping_cost_billed.toString()),
+        },
+      };
+    },
+    TX_OPTIONS,
+  );
+
+  const channelLabel = channel === "PO_Besar" ? "PO Besar (B2B)" : "Online (B2C)";
+  await safeRecordSalesActivity(
+    actor,
+    "CREATE",
+    result.order.order_number,
+    `Membuat pesanan ${channelLabel} untuk ${customer.customer_name} (${result.invoice.invoice_number} terbit otomatis).`,
+  );
+
+  return result;
 }
 
 /**
@@ -555,47 +784,62 @@ export async function cancelOrderService(
   orderId: number,
   input: CancelOrderInput,
   actorUserId: number,
+  actor?: SalesActor,
 ) {
-  return prisma.$transaction(async (tx) => {
-    const order = await tx.order.findUnique({
-      where: { order_id: orderId },
-      include: { items: true },
-    });
-    if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { order_id: orderId },
+        include: { items: true },
+      });
+      if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
 
-    assertOrderCancellable(order.order_status);
+      assertOrderCancellable(order.order_status);
 
-    if (shouldRestoreOnlineStockOnCancel(order.order_channel, order.order_status)) {
-      for (const item of order.items) {
-        await tx.product.update({
-          where: { product_id: item.product_id },
-          data: { stock_online: { increment: item.qty } },
-        });
+      if (shouldRestoreOnlineStockOnCancel(order.order_channel, order.order_status)) {
+        for (const item of order.items) {
+          await tx.product.update({
+            where: { product_id: item.product_id },
+            data: { stock_online: { increment: item.qty } },
+          });
+        }
       }
-    }
 
-    const updated = await tx.order.update({
-      where: { order_id: orderId },
-      data: {
-        order_status: "Dibatalkan",
-        status_logs: {
-          create: {
-            from_status: order.order_status,
-            to_status: "Dibatalkan",
-            changed_by: actorUserId,
-            note: `Pesanan dibatalkan: ${input.reason}`,
+      const updated = await tx.order.update({
+        where: { order_id: orderId },
+        data: {
+          order_status: "Dibatalkan",
+          status_logs: {
+            create: {
+              from_status: order.order_status,
+              to_status: "Dibatalkan",
+              changed_by: actorUserId,
+              note: `Pesanan dibatalkan: ${input.reason}`,
+            },
           },
         },
-      },
-    });
+      });
 
-    return {
-      order_id: updated.order_id,
-      order_number: updated.order_number,
-      order_status: updated.order_status,
-      stock_restored: order.order_channel === "Online",
-    };
-  });
+      return {
+        order_id: updated.order_id,
+        order_number: updated.order_number,
+        order_status: updated.order_status,
+        stock_restored: order.order_channel === "Online",
+      };
+    },
+    TX_OPTIONS,
+  );
+
+  await safeRecordSalesActivity(
+    actor,
+    "CANCEL",
+    result.order_number,
+    `Membatalkan pesanan (${input.reason})${
+      result.stock_restored ? " & mengembalikan stok online." : "."
+    }`,
+  );
+
+  return result;
 }
 
 // ============================================================================

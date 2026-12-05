@@ -8,7 +8,7 @@ export const POST = withAuth<{ id: string }>(
   async (request, { params, user }) => {
     const { id } = parseParams(await params, idParamSchema);
     const body = await parseBody(request, cancelOrderSchema);
-    const result = await cancelOrderService(id, body, user.user_id);
+    const result = await cancelOrderService(id, body, user.user_id, user);
     return ok(result, "Pesanan berhasil dibatalkan.");
   },
   { permission: ["SALES", "edit"] },

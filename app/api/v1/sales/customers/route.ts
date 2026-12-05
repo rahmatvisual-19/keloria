@@ -14,9 +14,9 @@ export const GET = withAuth(
 );
 
 export const POST = withAuth(
-  async (request) => {
+  async (request, { user }) => {
     const body = await parseBody(request, createCustomerSchema);
-    const customer = await createCustomerService(body);
+    const customer = await createCustomerService(body, user);
     return created(customer, "Pelanggan berhasil ditambahkan.");
   },
   { permission: ["SALES", "create"] },

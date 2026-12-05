@@ -16,7 +16,7 @@ export const GET = withAuth(
 export const POST = withAuth(
   async (request, { user }) => {
     const body = await parseBody(request, createOrderSchema);
-    const result = await createOrderService(body, user.user_id);
+    const result = await createOrderService(body, user.user_id, user);
     return created(result, "Pesanan berhasil dibuat beserta invoice awal.");
   },
   { permission: ["SALES", "create"] },

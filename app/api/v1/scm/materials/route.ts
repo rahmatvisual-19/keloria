@@ -13,9 +13,9 @@ export const GET = withAuth(
 );
 
 export const POST = withAuth(
-  async (request) => {
+  async (request, { user }) => {
     const body = await parseBody(request, createMaterialSchema);
-    const saved = await createMaterialService(body);
+    const saved = await createMaterialService(body, user);
     return created(saved, "Bahan baku berhasil ditambahkan.");
   },
   { permission: ["SCM", "create"] },
