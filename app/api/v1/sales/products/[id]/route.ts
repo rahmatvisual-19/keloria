@@ -18,19 +18,19 @@ export const GET = withAuth<{ id: string }>(
 );
 
 export const PATCH = withAuth<{ id: string }>(
-  async (request, { params }) => {
+  async (request, { params, user }) => {
     const { id } = parseParams(await params, idParamSchema);
     const body = await parseBody(request, updateProductSchema);
-    const updated = await updateProductService(id, body);
+    const updated = await updateProductService(id, body, user);
     return ok(updated, "Produk berhasil diperbarui.");
   },
   { permission: ["SALES", "edit"] },
 );
 
 export const DELETE = withAuth<{ id: string }>(
-  async (_request, { params }) => {
+  async (_request, { params, user }) => {
     const { id } = parseParams(await params, idParamSchema);
-    const result = await deactivateProductService(id);
+    const result = await deactivateProductService(id, user);
     return ok(result, "Produk berhasil dinonaktifkan (soft-delete).");
   },
   { permission: ["SALES", "delete"] },

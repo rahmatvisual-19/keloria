@@ -117,6 +117,20 @@ export function normalizeError(err: unknown): AppError {
     if (prismaErr.code === "P2025") {
       return new NotFoundError("Data tidak ditemukan atau sudah dihapus.");
     }
+    if (prismaErr.code === "P2028") {
+      return new AppError(
+        "Transaksi database melewati batas waktu. Silakan coba simpan kembali.",
+        504,
+        "DB_TRANSACTION_TIMEOUT",
+      );
+    }
+    if (prismaErr.code === "P1001" || prismaErr.code === "P1002") {
+      return new AppError(
+        "Koneksi ke database sedang terkendala. Silakan coba beberapa saat lagi.",
+        503,
+        "DB_CONNECTION_ERROR",
+      );
+    }
   }
 
   if (err instanceof SyntaxError && err.message.toLowerCase().includes("json")) {
