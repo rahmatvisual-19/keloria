@@ -122,3 +122,60 @@ export const http = {
   delete: <T>(path: string, options?: RequestOptions) =>
     apiRequest<T>(path, { ...options, method: "DELETE" }),
 };
+
+/**
+ * Mengunduh atau membuka dokumen terautentikasi (PDF / Excel / Bukti Bayar)
+ * dengan interceptor 401/403 agar sesi kedaluwarsa tidak menampilkan JSON mentah di tab baru.
+ */
+export async function openProtectedDocument(path: string, downloadFilename?: string): Promise<void> {
+  const response = await fetch(buildUrl(path), {
+    method: "GET",
+    credentials: "include",
+  });
+
+  if (typeof window !== "undefined") {
+    if (response.status === 401) {
+      if (authHandlers.onUnauthorized) {
+        authHandlers.onUnauthorized();
+      } else {
+        window.location.href = "/login";
+      }
+      throw new HttpClientError("Sesi berakhir. Silakan login ulang.", 401);
+    }
+    if (response.status === 403) {
+      if (authHandlers.onForbidden) {
+        authHandlers.onForbidden();
+      } else {
+        window.location.href = "/forbidden";
+      }
+      throw new HttpClientError("Anda tidak memiliki akses ke dokumen ini.", 403);
+    }
+  }
+
+  if (!response.ok) {
+    let message = `Gagal mengunduh dokumen (${response.status}).`;
+    try {
+      const json = (await response.json()) as Partial<ApiResponse<null>>;
+      if (json.message) message = json.message;
+    } catch {
+      // Abaikan bila body bukan JSON
+    }
+    throw new HttpClientError(message, response.status);
+  }
+
+  const blob = await response.blob();
+  const blobUrl = URL.createObjectURL(blob);
+
+  if (downloadFilename) {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = downloadFilename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } else {
+    window.open(blobUrl, "_blank", "noopener,noreferrer");
+  }
+
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+}

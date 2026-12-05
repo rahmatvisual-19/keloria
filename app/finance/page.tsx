@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
+  Eye,
   FileText,
   Pencil,
   Plus,
@@ -26,8 +27,10 @@ import {
   useInvoicesQuery,
 } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
+import { openProtectedDocument } from "@/lib/client/http";
 import { CashflowTab } from "./_components/CashflowTab";
 import { ExpenseFormModal } from "./_components/ExpenseFormModal";
+import { InvoiceDetailModal } from "./_components/InvoiceDetailModal";
 import { MonthlyReportTab } from "./_components/MonthlyReportTab";
 import {
   extractErrorMessage,
@@ -60,6 +63,7 @@ export default function FinancePage() {
 
   // State Modal
   const [verifyingInvoice, setVerifyingInvoice] = useState<FinanceInvoiceItem | null>(null);
+  const [detailInvoice, setDetailInvoice] = useState<FinanceInvoiceItem | null>(null);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<FinanceExpenseItem | null>(null);
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<FinanceExpenseItem | null>(null);
@@ -169,18 +173,32 @@ export default function FinancePage() {
     {
       key: "status",
       header: "Status",
-      render: (i) => <StatusBadge status={i.payment_status} />,
+      render: (i) => (
+        <div className="flex flex-wrap items-center gap-1">
+          <StatusBadge status={i.payment_status} />
+          {i.order.order_status === "Dibatalkan" && (
+            <StatusBadge status="Dibatalkan" label="Order Batal" />
+          )}
+        </div>
+      ),
     },
     {
       key: "action",
       header: "Aksi",
       align: "center",
       render: (i) => {
-        const items: ActionMenuItem[] = [];
+        const items: ActionMenuItem[] = [
+          {
+            label: "Detail & Riwayat Bayar",
+            icon: <Eye className="h-3.5 w-3.5" />,
+            onClick: () => setDetailInvoice(i),
+          },
+        ];
+        const isOrderCancelled = i.order.order_status === "Dibatalkan";
         const hasRemaining = Number(i.remaining_amount) > 0;
         const latestProofPayment = [...i.payments].reverse().find((p) => Boolean(p.proof_file_path));
 
-        if (hasRemaining && canEditFinance) {
+        if (hasRemaining && !isOrderCancelled && canEditFinance) {
           items.push({
             label: "Verifikasi Pembayaran",
             icon: <CheckCircle2 className="h-3.5 w-3.5" />,
@@ -192,8 +210,15 @@ export default function FinancePage() {
         items.push({
           label: "Unduh PDF Invoice",
           icon: <FileText className="h-3.5 w-3.5" />,
-          onClick: () => {
-            window.open(`/api/v1/finance/invoices/${i.invoice_id}/pdf`, "_blank", "noopener");
+          onClick: async () => {
+            try {
+              await openProtectedDocument(
+                `/api/v1/finance/invoices/${i.invoice_id}/pdf`,
+                `${i.invoice_number}.pdf`,
+              );
+            } catch (err) {
+              showToast(extractErrorMessage(err, "Gagal mengunduh PDF invoice."), "error");
+            }
           },
         });
 
@@ -201,12 +226,14 @@ export default function FinancePage() {
           items.push({
             label: "Lihat / Unduh Bukti Bayar",
             icon: <ExternalLink className="h-3.5 w-3.5" />,
-            onClick: () => {
-              window.open(
-                `/api/v1/finance/payments/${latestProofPayment.payment_id}/proof`,
-                "_blank",
-                "noopener",
-              );
+            onClick: async () => {
+              try {
+                await openProtectedDocument(
+                  `/api/v1/finance/payments/${latestProofPayment.payment_id}/proof`,
+                );
+              } catch (err) {
+                showToast(extractErrorMessage(err, "Gagal membuka bukti pembayaran."), "error");
+              }
             },
           });
         }
@@ -454,6 +481,11 @@ export default function FinancePage() {
       {activeTab === "report" && <MonthlyReportTab isManagerOrOwner={isManagerOrOwner} />}
 
       {/* MODALS */}
+      <InvoiceDetailModal
+        invoice={detailInvoice}
+        onClose={() => setDetailInvoice(null)}
+      />
+
       <VerifyPaymentModal
         invoice={verifyingInvoice}
         onClose={() => setVerifyingInvoice(null)}

@@ -486,6 +486,17 @@ export default function SalesPage() {
       {activeTab === "orders" &&
         (ordersQuery.isLoading ? (
           <TableLoadingState rows={6} />
+        ) : ordersQuery.isError ? (
+          <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800">
+            <span>Gagal memuat daftar pesanan dari server.</span>
+            <button
+              type="button"
+              onClick={() => void ordersQuery.refetch()}
+              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 font-semibold text-red-700 hover:bg-red-50"
+            >
+              Muat Ulang
+            </button>
+          </div>
         ) : (
           <DataTable
             data={orders}
@@ -569,6 +580,17 @@ export default function SalesPage() {
       {activeTab === "products" &&
         (productsQuery.isLoading ? (
           <TableLoadingState rows={6} />
+        ) : productsQuery.isError ? (
+          <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800">
+            <span>Gagal memuat katalog produk dari server.</span>
+            <button
+              type="button"
+              onClick={() => void productsQuery.refetch()}
+              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 font-semibold text-red-700 hover:bg-red-50"
+            >
+              Muat Ulang
+            </button>
+          </div>
         ) : (
           <DataTable
             data={products}
@@ -585,6 +607,17 @@ export default function SalesPage() {
       {activeTab === "customers" &&
         (customersQuery.isLoading ? (
           <TableLoadingState rows={6} />
+        ) : customersQuery.isError ? (
+          <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800">
+            <span>Gagal memuat daftar pelanggan dari server.</span>
+            <button
+              type="button"
+              onClick={() => void customersQuery.refetch()}
+              className="rounded-lg border border-red-300 bg-white px-3 py-1.5 font-semibold text-red-700 hover:bg-red-50"
+            >
+              Muat Ulang
+            </button>
+          </div>
         ) : (
           <DataTable
             data={customers}

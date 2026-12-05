@@ -57,6 +57,10 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
     () => orders.filter((o) => o.order_status === "DP_Lunas"),
     [orders],
   );
+  const completedOrders = useMemo(
+    () => orders.filter((o) => o.order_status === "Selesai"),
+    [orders],
+  );
 
   const executeStatusUpdate = async (
     order: ScmOrder,
@@ -385,6 +389,39 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
           );
         })}
       </div>
+
+      {/* Arsip Order Selesai di SCM */}
+      {completedOrders.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">
+              Order Selesai ({completedOrders.length})
+            </h3>
+            <span className="text-xs text-slate-500">Pesanan yang telah selesai dikirim</span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {completedOrders.slice(0, 8).map((order) => (
+              <div
+                key={order.order_id}
+                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900">{order.order_number}</span>
+                  <StatusBadge status={order.order_status} />
+                </div>
+                <p className="mt-1 truncate font-medium text-slate-700">
+                  {order.customer.customer_name}
+                </p>
+                {order.tracking_number && (
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                    Resi: {order.tracking_number}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Modal Input Logistik Transisi Kanban */}
       {pendingTransition && (

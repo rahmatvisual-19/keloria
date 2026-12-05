@@ -17,6 +17,7 @@ import {
   useUpdatePoStatusMutation,
 } from "@/lib/api/scm";
 import { formatDate, formatRupiah } from "@/lib/client/format";
+import { openProtectedDocument } from "@/lib/client/http";
 import { multiplyMoney, toDecimalString } from "@/lib/money";
 import { extractErrorMessage, isEligibleBomOrder, TableLoadingState } from "./utils";
 
@@ -178,8 +179,15 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
         items.push({
           label: "Unduh PDF PO",
           icon: <FileText className="h-3.5 w-3.5" />,
-          onClick: () => {
-            window.open(`/api/v1/scm/purchase-orders/${po.po_id}/pdf`, "_blank", "noopener");
+          onClick: async () => {
+            try {
+              await openProtectedDocument(
+                `/api/v1/scm/purchase-orders/${po.po_id}/pdf`,
+                `${po.po_number}.pdf`,
+              );
+            } catch (err) {
+              showToast(extractErrorMessage(err, "Gagal mengunduh PDF PO."), "error");
+            }
           },
         });
         return <ActionMenu items={items} ariaLabel={`Aksi untuk ${po.po_number}`} />;
@@ -187,7 +195,14 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
     },
   ];
 
-  const purchaseOrders = poListQuery.data?.items ?? [];
+  const purchaseOrders = useMemo(() => poListQuery.data?.items ?? [], [poListQuery.data]);
+  const existingPosForSelectedOrder = useMemo(
+    () =>
+      effectiveOrderId
+        ? purchaseOrders.filter((po) => po.order_id === effectiveOrderId)
+        : [],
+    [purchaseOrders, effectiveOrderId],
+  );
 
   return (
     <div className="space-y-6">
@@ -242,6 +257,17 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
             </select>
           </FormField>
         </div>
+
+        {existingPosForSelectedOrder.length > 0 && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            <strong>Catatan:</strong> Order ini sudah memiliki{" "}
+            {existingPosForSelectedOrder.length} PO Supplier (
+            {existingPosForSelectedOrder
+              .map((p) => `${p.po_number} [${p.po_status}]`)
+              .join(", ")}
+            ). Pastikan tidak terjadi pembuatan PO ganda kecuali untuk pengadaan tambahan.
+          </div>
+        )}
 
         {bomQuery.isLoading && effectiveOrderId !== null ? (
           <div className="mt-4">
