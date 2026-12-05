@@ -10,6 +10,8 @@ export const queryKeys = {
   salesDashboard: (months: number) => ["sales", "dashboard", months] as const,
   materials: ["scm", "materials"] as const,
   suppliers: ["scm", "suppliers"] as const,
+  scmOrders: ["scm", "orders"] as const,
+  orderBom: (orderId: number) => ["scm", "bom", orderId] as const,
   purchaseOrders: ["scm", "purchase-orders"] as const,
   stockAlerts: ["scm", "stock-alerts"] as const,
   invoices: ["finance", "invoices"] as const,

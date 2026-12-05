@@ -5,9 +5,9 @@ import { stockPreparationSchema } from "@/modules/scm/schema";
 import { recordStockPreparationService } from "@/modules/scm/service";
 
 export const POST = withAuth(
-  async (request) => {
+  async (request, { user }) => {
     const body = await parseBody(request, stockPreparationSchema);
-    const result = await recordStockPreparationService(body);
+    const result = await recordStockPreparationService(body, user);
     return ok(result, "Stok online produk berhasil ditambahkan.");
   },
   { permission: ["SCM", "edit"] },

@@ -1,0 +1,501 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { ArrowRight, GripVertical, X } from "lucide-react";
+import { FormField } from "@/components/ui/FormField";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useToast } from "@/components/ui/Toast";
+import { ScmOrder, useUpdateOrderStatusMutation } from "@/lib/api/scm";
+import { formatRupiah } from "@/lib/client/format";
+import { OrderStatus } from "@/lib/types/domain";
+import {
+  AdvanceTargetStatus,
+  extractErrorMessage,
+  getNextAllowedStatus,
+  TableLoadingState,
+} from "./utils";
+
+const KANBAN_COLUMNS: OrderStatus[] = [
+  "Produksi",
+  "Packing",
+  "Karantina",
+  "Siap_Kirim",
+  "Dikirim",
+];
+
+interface KanbanTabProps {
+  orders: ScmOrder[];
+  isLoading: boolean;
+  canEditScm: boolean;
+}
+
+interface PendingTransition {
+  order: ScmOrder;
+  targetStatus: AdvanceTargetStatus;
+}
+
+export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
+  const { showToast } = useToast();
+  const updateStatusMutation = useUpdateOrderStatusMutation();
+
+  const [draggedOrderId, setDraggedOrderId] = useState<number | null>(null);
+  const [dragOverStatus, setDragOverStatus] = useState<OrderStatus | null>(null);
+
+  const [pendingTransition, setPendingTransition] = useState<PendingTransition | null>(null);
+  const [transQuarantineDoc, setTransQuarantineDoc] = useState("");
+  const [transShippingCost, setTransShippingCost] = useState("0");
+  const [transTrackingNumber, setTransTrackingNumber] = useState("");
+  const [transNote, setTransNote] = useState("");
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  const draggedOrder = useMemo(
+    () => (draggedOrderId !== null ? orders.find((o) => o.order_id === draggedOrderId) ?? null : null),
+    [draggedOrderId, orders],
+  );
+
+  const dpReadyOrders = useMemo(
+    () => orders.filter((o) => o.order_status === "DP_Lunas"),
+    [orders],
+  );
+
+  const executeStatusUpdate = async (
+    order: ScmOrder,
+    targetStatus: AdvanceTargetStatus,
+    extra?: {
+      quarantine_doc_number?: string | null;
+      shipping_cost?: string;
+      tracking_number?: string | null;
+      note?: string;
+    },
+  ) => {
+    try {
+      const res = await updateStatusMutation.mutateAsync({
+        orderId: order.order_id,
+        payload: {
+          to_status: targetStatus,
+          ...(extra?.quarantine_doc_number !== undefined
+            ? { quarantine_doc_number: extra.quarantine_doc_number }
+            : {}),
+          ...(extra?.shipping_cost !== undefined ? { shipping_cost: extra.shipping_cost } : {}),
+          ...(extra?.tracking_number !== undefined
+            ? { tracking_number: extra.tracking_number }
+            : {}),
+          ...(extra?.note ? { note: extra.note } : {}),
+        },
+      });
+
+      showToast(
+        `${res.order_number} pindah ke ${res.order_status.replaceAll("_", " ")}`,
+        "success",
+        res.settlement_invoice
+          ? `Invoice Pelunasan ${res.settlement_invoice.invoice_number} (${formatRupiah(res.settlement_invoice.total_billed)}) terbit otomatis di Finance.`
+          : undefined,
+      );
+      return true;
+    } catch (err) {
+      const msg = extractErrorMessage(err, "Gagal memindahkan status pesanan.");
+      showToast("Gagal Memindahkan Status", "error", msg);
+      setModalError(msg);
+      return false;
+    }
+  };
+
+  const requestMoveOrderToStatus = (order: ScmOrder, targetStatus: OrderStatus) => {
+    if (order.order_status === targetStatus) return;
+
+    const nextStatus = getNextAllowedStatus(order);
+    if (!nextStatus) {
+      showToast("Tahap Akhir", "info", `${order.order_number} sudah berada di tahap akhir.`);
+      return;
+    }
+
+    if (targetStatus !== nextStatus) {
+      showToast(
+        "Transisi Tidak Valid",
+        "error",
+        `Alur harus berurutan. Dari ${order.order_status.replaceAll("_", " ")} hanya boleh dipindahkan ke ${nextStatus.replaceAll("_", " ")}.`,
+      );
+      return;
+    }
+
+    if (targetStatus === "Dikirim" && !order.settlement_paid) {
+      showToast(
+        "Pengiriman Diblokir",
+        "error",
+        "Pelunasan belum terverifikasi. Verifikasi pelunasan di modul Finance terlebih dahulu.",
+      );
+      return;
+    }
+
+    if (
+      nextStatus === "Karantina" ||
+      nextStatus === "Siap_Kirim" ||
+      nextStatus === "Dikirim"
+    ) {
+      setTransQuarantineDoc(order.quarantine_doc_number ?? "");
+      setTransShippingCost(String(Number(order.shipping_cost) || 0));
+      setTransTrackingNumber(order.tracking_number ?? "");
+      setTransNote("");
+      setModalError(null);
+      setPendingTransition({ order, targetStatus: nextStatus });
+      return;
+    }
+
+    void executeStatusUpdate(order, nextStatus);
+  };
+
+  const handleConfirmModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingTransition) return;
+    setModalError(null);
+
+    const ok = await executeStatusUpdate(
+      pendingTransition.order,
+      pendingTransition.targetStatus,
+      {
+        quarantine_doc_number:
+          pendingTransition.targetStatus === "Karantina"
+            ? transQuarantineDoc.trim() || null
+            : undefined,
+        shipping_cost:
+          pendingTransition.targetStatus === "Siap_Kirim"
+            ? String(Math.max(0, Number(transShippingCost) || 0))
+            : undefined,
+        tracking_number:
+          pendingTransition.targetStatus === "Dikirim"
+            ? transTrackingNumber.trim() || null
+            : undefined,
+        note: transNote.trim() || undefined,
+      },
+    );
+    if (ok) {
+      setPendingTransition(null);
+    }
+  };
+
+  const advanceOrderStatus = (order: ScmOrder) => {
+    const nextStatus = getNextAllowedStatus(order);
+    if (!nextStatus) return;
+    requestMoveOrderToStatus(order, nextStatus);
+  };
+
+  const handleDragStart = (e: React.DragEvent, orderId: number) => {
+    setDraggedOrderId(orderId);
+    e.dataTransfer.setData("text/plain", String(orderId));
+    e.dataTransfer.effectAllowed = "move";
+  };
+
+  const handleDragEnd = () => {
+    setDraggedOrderId(null);
+    setDragOverStatus(null);
+  };
+
+  const handleColumnDragOver = (e: React.DragEvent, colStatus: OrderStatus) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (dragOverStatus !== colStatus) {
+      setDragOverStatus(colStatus);
+    }
+  };
+
+  const handleColumnDrop = (e: React.DragEvent, colStatus: OrderStatus) => {
+    e.preventDefault();
+    const idFromTransfer = Number(e.dataTransfer.getData("text/plain"));
+    const targetId = draggedOrderId ?? (Number.isFinite(idFromTransfer) ? idFromTransfer : null);
+    setDraggedOrderId(null);
+    setDragOverStatus(null);
+
+    if (!targetId || !canEditScm) return;
+    const order = orders.find((o) => o.order_id === targetId);
+    if (!order) return;
+    requestMoveOrderToStatus(order, colStatus);
+  };
+
+  if (isLoading) {
+    return <TableLoadingState rows={6} />;
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-slate-500">
+        Tarik dan lepas (<em>drag &amp; drop</em>) kartu pesanan ke kolom tahap berikutnya yang
+        berurutan, atau klik tombol <strong>Tahap Berikutnya</strong>. Tahap{" "}
+        <strong>Karantina</strong>, <strong>Siap Kirim</strong>, dan <strong>Dikirim</strong> akan
+        membuka form input nomor dokumen / ongkir / resi.
+      </p>
+
+      {dpReadyOrders.length > 0 && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4">
+          <p className="text-xs font-bold text-sky-900">
+            Siap Masuk Produksi (DP 50% Sudah Terverifikasi — bisa ditarik ke kolom Produksi)
+          </p>
+          <div className="mt-2.5 flex flex-wrap gap-3">
+            {dpReadyOrders.map((order) => (
+              <div
+                key={order.order_id}
+                draggable={canEditScm}
+                onDragStart={(e) => handleDragStart(e, order.order_id)}
+                onDragEnd={handleDragEnd}
+                className={`flex items-center gap-3 rounded-lg border border-sky-200 bg-white px-3.5 py-2 text-xs transition-all ${
+                  canEditScm ? "cursor-grab hover:border-emerald-600 active:cursor-grabbing" : ""
+                } ${draggedOrderId === order.order_id ? "opacity-50 ring-2 ring-emerald-700" : ""}`}
+              >
+                {canEditScm && <GripVertical className="h-4 w-4 shrink-0 text-slate-400" />}
+                <div>
+                  <p className="font-bold text-slate-900">{order.order_number}</p>
+                  <p className="text-slate-600">{order.customer.customer_name}</p>
+                </div>
+                {canEditScm && (
+                  <button
+                    type="button"
+                    disabled={updateStatusMutation.isPending}
+                    onClick={() => advanceOrderStatus(order)}
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-900 px-2.5 py-1.5 font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    Mulai Produksi
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-5">
+        {KANBAN_COLUMNS.map((colStatus) => {
+          const colOrders = orders.filter((o) => o.order_status === colStatus);
+          const isOver = dragOverStatus === colStatus && draggedOrder !== null;
+          const expectedNext = draggedOrder ? getNextAllowedStatus(draggedOrder) : null;
+          const isSameColumn = draggedOrder?.order_status === colStatus;
+          const isValidTarget =
+            draggedOrder !== null &&
+            expectedNext === colStatus &&
+            !(colStatus === "Dikirim" && !draggedOrder.settlement_paid);
+
+          const columnHighlight = isOver
+            ? isValidTarget
+              ? "border-emerald-600 bg-emerald-50/80 ring-2 ring-emerald-600/20"
+              : isSameColumn
+                ? "border-slate-300 bg-slate-100/90"
+                : "border-red-400 bg-red-50/70 ring-2 ring-red-400/20"
+            : draggedOrder && isValidTarget
+              ? "border-emerald-400 border-dashed bg-emerald-50/30"
+              : "border-slate-200 bg-slate-100/70";
+
+          return (
+            <div
+              key={colStatus}
+              onDragOver={(e) => handleColumnDragOver(e, colStatus)}
+              onDragLeave={() => {
+                if (dragOverStatus === colStatus) setDragOverStatus(null);
+              }}
+              onDrop={(e) => handleColumnDrop(e, colStatus)}
+              className={`flex min-h-[260px] flex-col rounded-xl border p-3 transition-colors ${columnHighlight}`}
+            >
+              <div className="mb-3 flex items-center justify-between px-1">
+                <StatusBadge status={colStatus} />
+                <span className="text-xs font-bold text-slate-500">{colOrders.length}</span>
+              </div>
+
+              {isOver && !isSameColumn && (
+                <div
+                  className={`mb-2.5 rounded-lg px-2.5 py-1.5 text-center text-[11px] font-semibold ${
+                    isValidTarget ? "bg-emerald-100 text-emerald-900" : "bg-red-100 text-red-800"
+                  }`}
+                >
+                  {isValidTarget
+                    ? `Lepas di sini → ${colStatus.replaceAll("_", " ")}`
+                    : colStatus === "Dikirim" && draggedOrder && !draggedOrder.settlement_paid
+                      ? "Diblokir: pelunasan belum Lunas"
+                      : "Tidak bisa melompat / mundur tahap"}
+                </div>
+              )}
+
+              <div className="flex-1 space-y-3">
+                {colOrders.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-300 bg-white/60 py-6 text-center text-xs text-slate-400">
+                    Kosong
+                  </p>
+                ) : (
+                  colOrders.map((order) => (
+                    <div
+                      key={order.order_id}
+                      draggable={canEditScm}
+                      onDragStart={(e) => handleDragStart(e, order.order_id)}
+                      onDragEnd={handleDragEnd}
+                      className={`rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs transition-all ${
+                        canEditScm
+                          ? "cursor-grab hover:border-emerald-600/60 hover:shadow-xs active:cursor-grabbing"
+                          : ""
+                      } ${
+                        draggedOrderId === order.order_id
+                          ? "scale-[0.98] opacity-50 ring-2 ring-emerald-700"
+                          : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          {canEditScm && (
+                            <GripVertical className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          )}
+                          <span className="text-xs font-bold text-slate-900">
+                            {order.order_number}
+                          </span>
+                        </div>
+                        <StatusBadge status={order.customer.customer_type} />
+                      </div>
+                      <p className="mt-1 text-xs font-medium text-slate-700">
+                        {order.customer.customer_name}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {order.items.map((i) => `${i.qty}x ${i.sku_code}`).join(", ")}
+                      </p>
+                      {order.quarantine_doc_number && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Karantina: <strong>{order.quarantine_doc_number}</strong>
+                        </p>
+                      )}
+                      {order.tracking_number && (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Resi: <strong>{order.tracking_number}</strong>
+                        </p>
+                      )}
+                      {colStatus === "Siap_Kirim" && !order.settlement_paid && (
+                        <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                          Menunggu pelunasan Lunas sebelum dikirim
+                        </p>
+                      )}
+                      {canEditScm && (
+                        <button
+                          type="button"
+                          disabled={updateStatusMutation.isPending}
+                          onClick={() => advanceOrderStatus(order)}
+                          className="mt-3 flex w-full items-center justify-center gap-1 rounded-lg bg-emerald-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          {colStatus === "Dikirim" ? "Selesaikan Order" : "Tahap Berikutnya"}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Modal Input Logistik Transisi Kanban */}
+      {pendingTransition && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Pindah ke {pendingTransition.targetStatus.replaceAll("_", " ")}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {pendingTransition.order.order_number} —{" "}
+                  {pendingTransition.order.customer.customer_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingTransition(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmModal} className="mt-4 space-y-4">
+              {pendingTransition.targetStatus === "Karantina" && (
+                <FormField
+                  label="Nomor Dokumen Karantina (Opsional)"
+                  hint="Isi nomor surat karantina bila pengiriman antar-pulau / memerlukan izin."
+                >
+                  <input
+                    type="text"
+                    value={transQuarantineDoc}
+                    onChange={(e) => setTransQuarantineDoc(e.target.value)}
+                    placeholder="Contoh: KRN-2026-11-021"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </FormField>
+              )}
+
+              {pendingTransition.targetStatus === "Siap_Kirim" && (
+                <FormField
+                  label="Ongkos Kirim (Rp)"
+                  required
+                  hint={
+                    pendingTransition.order.order_channel === "PO_Besar"
+                      ? "Invoice Pelunasan (sisa 50% + ongkir) akan diterbitkan otomatis di Finance."
+                      : "Biaya pengiriman untuk pesanan B2C."
+                  }
+                >
+                  <input
+                    type="number"
+                    min={0}
+                    value={transShippingCost}
+                    onChange={(e) => setTransShippingCost(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                    required
+                  />
+                </FormField>
+              )}
+
+              {pendingTransition.targetStatus === "Dikirim" && (
+                <FormField label="Nomor Resi Pengiriman" required>
+                  <input
+                    type="text"
+                    value={transTrackingNumber}
+                    onChange={(e) => setTransTrackingNumber(e.target.value)}
+                    placeholder="Contoh: JNE-CARGO-991022"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    required
+                  />
+                </FormField>
+              )}
+
+              <FormField label="Catatan Tahap (Opsional)">
+                <input
+                  type="text"
+                  value={transNote}
+                  onChange={(e) => setTransNote(e.target.value)}
+                  placeholder="Contoh: Barang sudah dikemas rapi"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </FormField>
+
+              {modalError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {modalError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setPendingTransition(null)}
+                  disabled={updateStatusMutation.isPending}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={updateStatusMutation.isPending}
+                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {updateStatusMutation.isPending ? "Menyimpan..." : "Simpan & Pindahkan"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -20,6 +20,7 @@ import {
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { useAppStore } from "@/components/providers/AppStoreProvider";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useStockAlertsQuery } from "@/lib/api/scm";
 import { ModuleCode, RoleName } from "@/lib/types/domain";
 
 interface NavItem {
@@ -85,10 +86,12 @@ function RealtimeClock() {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, isAuthLoading, isOwner, can, loginAsRole, lowStockProducts } =
-    useAppStore();
+  const { currentUser, isAuthLoading, isOwner, can, loginAsRole } = useAppStore();
   const { logoutSession } = useAuthSession();
   const showRolePreview = process.env.NEXT_PUBLIC_ENABLE_ROLE_PREVIEW === "true";
+  const canViewScm = can("SCM", "view");
+  const stockAlertsQuery = useStockAlertsQuery(Boolean(currentUser) && canViewScm);
+  const stockAlertCount = stockAlertsQuery.data?.count ?? 0;
 
   useEffect(() => {
     if (!isAuthLoading && !currentUser) {
@@ -117,7 +120,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       label: "Supply Chain (SCM)",
       icon: Factory,
       moduleCode: "SCM",
-      badgeCount: lowStockProducts.length,
+      badgeCount: stockAlertCount,
     },
     { href: "/finance", label: "Finance & Accounting", icon: Wallet, moduleCode: "FINANCE" },
     { href: "/hr", label: "Human Resources", icon: Users, moduleCode: "HR" },
