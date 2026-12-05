@@ -16,7 +16,7 @@ export const GET = withAuth(
 export const POST = withAuth(
   async (request, { user }) => {
     const body = await parseBody(request, createExpenseSchema);
-    const saved = await createExpenseService(body, user.user_id);
+    const saved = await createExpenseService(body, user.user_id, user);
     return created(saved, "Biaya berhasil dicatat.");
   },
   { permission: ["FINANCE", "create"] },
