@@ -35,7 +35,7 @@ const STEPS = [
     step: 5,
     title: "Verifikasi DP → Lanjut Kalkulator BOM & Produksi",
     detail:
-      "Setelah pelanggan mentransfer DP dan bukti diverifikasi di Finance (oleh Owner/Manager/Pegawai), status berubah ke DP Lunas dan pesanan siap dihitung bahan bakunya di SCM.",
+      "Setelah pelanggan mentransfer DP dan bukti diverifikasi di Finance (khusus Owner, Manager/SDM, atau Pegawai — Anak PKL hanya dapat memantau status tagihan tanpa verifikasi), status berubah ke DP Lunas dan pesanan siap dihitung bahan bakunya di SCM.",
   },
 ];
 
@@ -85,7 +85,18 @@ export default function PanduanPage() {
               <li>• Tahapan produksi berjalan berurutan (tidak bisa melompat tahap).</li>
               <li>• Status Dikirim otomatis diblokir bila Invoice Pelunasan belum Lunas.</li>
               <li>• Pesanan B2C otomatis memotong stok online secara aman (anti stok minus).</li>
-              <li>• Anak PKL dapat melihat tagihan, namun verifikasi pembayaran khusus Pegawai/Manager/Owner.</li>
+              <li>
+                • Anak PKL dapat melihat tagihan (FINANCE.view), namun verifikasi pembayaran &amp;
+                input biaya khusus Pegawai/Manager/Owner (dapat diatur ulang oleh Owner per akun).
+              </li>
+              <li>
+                • Laporan Keuangan Bulanan hanya dapat diakses Manager/SDM &amp; Owner; gaji pokok
+                serta penggajian hanya untuk Owner.
+              </li>
+              <li>
+                • Seluruh pegawai dan peserta PKL mencatat kehadiran masuk/pulang harian melalui menu
+                Absensi.
+              </li>
             </ul>
           </div>
         </div>
