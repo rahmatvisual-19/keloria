@@ -13,7 +13,7 @@ export interface EmployeeModalUser {
   role_name: RoleName;
   employment_type: EmploymentType;
   pay_scheme: PayScheme;
-  base_salary: string;
+  base_salary?: string;
   start_date: string | null;
   end_date: string | null;
   status?: UserStatus;
@@ -73,7 +73,9 @@ function EmployeeFormBody({
     isEdit && initialUser ? initialUser.pay_scheme : "Mingguan",
   );
   const [baseSalary, setBaseSalary] = useState(
-    isEdit && initialUser ? String(Number(initialUser.base_salary)) : "0",
+    isEdit && initialUser && initialUser.base_salary !== undefined
+      ? String(Number(initialUser.base_salary))
+      : "0",
   );
   const [startDate, setStartDate] = useState(
     isEdit && initialUser ? (initialUser.start_date ?? "") : "",
@@ -300,7 +302,7 @@ function EmployeeFormBody({
           {allowSalary && (
             <FormField
               label="Gaji Pokok (Rp)"
-              hint="Dapat diatur oleh Owner dan Manager/SDM."
+              hint="Hanya dapat diatur oleh Owner."
             >
               <input
                 type="number"

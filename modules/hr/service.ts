@@ -1,4 +1,5 @@
 import { PayrollPaymentType, Prisma } from "@prisma/client";
+import { recordActivityLog } from "@/lib/activity-log";
 import { hashPassword } from "@/lib/auth";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { addMoney, toDecimalString } from "@/lib/money";
@@ -18,6 +19,12 @@ import {
   UpdateEmployeeNonSensitiveInput,
 } from "./schema";
 
+export interface HrActorMeta {
+  user_id: number;
+  full_name: string;
+  role_name: RoleName;
+}
+
 const EMPLOYEE_SELECT = {
   user_id: true,
   role_id: true,
@@ -26,11 +33,39 @@ const EMPLOYEE_SELECT = {
   employment_type: true,
   pay_scheme: true,
   base_salary: true,
+  start_date: true,
+  end_date: true,
   username: true,
   status: true,
   last_login: true,
   role: { select: { role_name: true } },
 } satisfies Prisma.UserSelect;
+
+function formatDateKey(date: Date | null): string | null {
+  return date ? date.toISOString().slice(0, 10) : null;
+}
+
+function parseOptionalDate(value?: string | null): Date | null {
+  if (!value) return null;
+  return new Date(`${value}T00:00:00.000Z`);
+}
+
+function serializeEmployee<
+  T extends {
+    base_salary: Prisma.Decimal;
+    start_date: Date | null;
+    end_date: Date | null;
+    role: { role_name: string };
+  },
+>(row: T, viewerRole: RoleName) {
+  const sanitized = sanitizeEmployeeForRole(row, viewerRole);
+  return {
+    ...sanitized,
+    start_date: formatDateKey(row.start_date),
+    end_date: formatDateKey(row.end_date),
+    role_name: row.role.role_name,
+  };
+}
 
 export async function listEmployeesService(query: ListEmployeesQuery, viewerRole: RoleName) {
   const where: Prisma.UserWhereInput = {
@@ -58,13 +93,7 @@ export async function listEmployeesService(query: ListEmployeesQuery, viewerRole
     prisma.user.count({ where }),
   ]);
 
-  const items = rows.map((row) => {
-    const sanitized = sanitizeEmployeeForRole(row, viewerRole);
-    return {
-      ...sanitized,
-      role_name: row.role.role_name,
-    };
-  });
+  const items = rows.map((row) => serializeEmployee(row, viewerRole));
 
   return { items, total, page: query.page, limit: query.limit };
 }
@@ -74,7 +103,11 @@ export async function listEmployeesService(query: ListEmployeesQuery, viewerRole
  * - Owner: bebas memilih 4 role & mengisi base_salary.
  * - Manager/SDM (delegasi terbatas): hanya role Pegawai / Anak PKL, base_salary otomatis 0.00.
  */
-export async function createEmployeeService(input: CreateEmployeeInput, actorRole: RoleName) {
+export async function createEmployeeService(
+  input: CreateEmployeeInput,
+  actorRole: RoleName,
+  actor?: HrActorMeta,
+) {
   const { base_salary } = resolveEmployeeCreationPolicy({
     actorRole,
     targetRole: input.role_name,
@@ -94,25 +127,43 @@ export async function createEmployeeService(input: CreateEmployeeInput, actorRol
   }
 
   const passwordHash = await hashPassword(input.password);
-  const created = await prisma.user.create({
-    data: {
-      role_id: role.role_id,
-      full_name: input.full_name,
-      phone: input.phone ?? null,
-      employment_type: input.employment_type,
-      pay_scheme: input.pay_scheme,
-      base_salary,
-      username: input.username,
-      password_hash: passwordHash,
-      status: "Aktif",
-    },
-    select: EMPLOYEE_SELECT,
+  const created = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        role_id: role.role_id,
+        full_name: input.full_name,
+        phone: input.phone ?? null,
+        employment_type: input.employment_type,
+        pay_scheme: input.pay_scheme,
+        base_salary,
+        start_date: parseOptionalDate(input.start_date),
+        end_date: parseOptionalDate(input.end_date),
+        username: input.username,
+        password_hash: passwordHash,
+        status: "Aktif",
+      },
+      select: EMPLOYEE_SELECT,
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "HR",
+          action: "CREATE",
+          entityRef: user.username,
+          description: `Menambahkan pekerja baru ${user.full_name} (${user.role.role_name}).`,
+        },
+        tx,
+      );
+    }
+
+    return user;
   });
 
-  return {
-    ...sanitizeEmployeeForRole(created, actorRole),
-    role_name: created.role.role_name,
-  };
+  return serializeEmployee(created, actorRole);
 }
 
 /**
@@ -123,6 +174,7 @@ export async function updateEmployeeNonSensitiveService(
   userId: number,
   input: UpdateEmployeeNonSensitiveInput,
   viewerRole: RoleName,
+  actor?: HrActorMeta,
 ) {
   const existing = await prisma.user.findUnique({
     where: { user_id: userId },
@@ -132,24 +184,42 @@ export async function updateEmployeeNonSensitiveService(
 
   const nextEmployment = input.employment_type ?? existing.employment_type;
   if (existing.role.role_name === "Anak PKL" && nextEmployment !== "PKL") {
-    throw new BadRequestError("Untuk role Anak PKL, tipe pekerja wajib tetap 'PKL'.");
+    throw new BadRequestError("Untuk role Anak PKL, tipe pekerja wajib 'PKL'.");
   }
 
-  const updated = await prisma.user.update({
-    where: { user_id: userId },
-    data: {
-      ...(input.full_name !== undefined ? { full_name: input.full_name } : {}),
-      ...(input.phone !== undefined ? { phone: input.phone } : {}),
-      ...(input.employment_type !== undefined ? { employment_type: input.employment_type } : {}),
-      ...(input.pay_scheme !== undefined ? { pay_scheme: input.pay_scheme } : {}),
-    },
-    select: EMPLOYEE_SELECT,
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({
+      where: { user_id: userId },
+      data: {
+        ...(input.full_name !== undefined ? { full_name: input.full_name } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone } : {}),
+        ...(input.employment_type !== undefined ? { employment_type: input.employment_type } : {}),
+        ...(input.pay_scheme !== undefined ? { pay_scheme: input.pay_scheme } : {}),
+        ...(input.start_date !== undefined ? { start_date: parseOptionalDate(input.start_date) } : {}),
+        ...(input.end_date !== undefined ? { end_date: parseOptionalDate(input.end_date) } : {}),
+      },
+      select: EMPLOYEE_SELECT,
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "HR",
+          action: "UPDATE",
+          entityRef: user.username,
+          description: `Memperbarui data pekerja ${user.full_name}.`,
+        },
+        tx,
+      );
+    }
+
+    return user;
   });
 
-  return {
-    ...sanitizeEmployeeForRole(updated, viewerRole),
-    role_name: updated.role.role_name,
-  };
+  return serializeEmployee(updated, viewerRole);
 }
 
 export async function listPayrollsService(query: ListPayrollsQuery) {
@@ -213,7 +283,11 @@ export async function listPayrollsService(query: ListPayrollsQuery) {
   };
 }
 
-export async function createPayrollService(input: CreatePayrollInput, actorUserId: number) {
+export async function createPayrollService(
+  input: CreatePayrollInput,
+  actorUserId: number,
+  actor?: HrActorMeta,
+) {
   const employee = await prisma.user.findUnique({
     where: { user_id: input.user_id },
     select: { user_id: true, full_name: true },
@@ -222,21 +296,40 @@ export async function createPayrollService(input: CreatePayrollInput, actorUserI
 
   const calc = computePayrollNet(input.gross_amount, input.kasbon_deduction);
 
-  const saved = await prisma.payroll.create({
-    data: {
-      user_id: input.user_id,
-      recorded_by: actorUserId,
-      payment_date: input.payment_date ? new Date(input.payment_date) : new Date(),
-      payment_type: normalizePayrollType(input.payment_type),
-      gross_amount: calc.gross_amount,
-      kasbon_deduction: calc.kasbon_deduction,
-      net_amount: calc.net_amount,
-      period_label: input.period_label ?? null,
-      notes: input.notes ?? null,
-    },
-    include: {
-      employee: { select: { user_id: true, full_name: true } },
-    },
+  const saved = await prisma.$transaction(async (tx) => {
+    const row = await tx.payroll.create({
+      data: {
+        user_id: input.user_id,
+        recorded_by: actorUserId,
+        payment_date: input.payment_date ? new Date(input.payment_date) : new Date(),
+        payment_type: normalizePayrollType(input.payment_type),
+        gross_amount: calc.gross_amount,
+        kasbon_deduction: calc.kasbon_deduction,
+        net_amount: calc.net_amount,
+        period_label: input.period_label ?? null,
+        notes: input.notes ?? null,
+      },
+      include: {
+        employee: { select: { user_id: true, full_name: true } },
+      },
+    });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "HR",
+          action: "CREATE",
+          entityRef: `PAY-${row.payroll_id}`,
+          description: `Mencatat ${input.payment_type} (${input.period_label ?? "-"}) untuk ${employee.full_name} sebesar Rp ${calc.net_amount}.`,
+        },
+        tx,
+      );
+    }
+
+    return row;
   });
 
   return {
@@ -247,10 +340,30 @@ export async function createPayrollService(input: CreatePayrollInput, actorUserI
   };
 }
 
-export async function deletePayrollService(payrollId: number) {
-  const existing = await prisma.payroll.findUnique({ where: { payroll_id: payrollId } });
+export async function deletePayrollService(payrollId: number, actor?: HrActorMeta) {
+  const existing = await prisma.payroll.findUnique({
+    where: { payroll_id: payrollId },
+    include: { employee: { select: { full_name: true } } },
+  });
   if (!existing) throw new NotFoundError("Data penggajian tidak ditemukan.");
 
-  await prisma.payroll.delete({ where: { payroll_id: payrollId } });
+  await prisma.$transaction(async (tx) => {
+    await tx.payroll.delete({ where: { payroll_id: payrollId } });
+
+    if (actor) {
+      await recordActivityLog(
+        {
+          userId: actor.user_id,
+          actorName: actor.full_name,
+          actorRole: actor.role_name,
+          moduleCode: "HR",
+          action: "DEACTIVATE",
+          entityRef: `PAY-${payrollId}`,
+          description: `Menghapus catatan penggajian #${payrollId} milik ${existing.employee.full_name}.`,
+        },
+        tx,
+      );
+    }
+  });
   return { payroll_id: payrollId, deleted: true };
 }

@@ -25,7 +25,11 @@ export const GET = withAuth(
 export const POST = withAuth(
   async (request, { user }) => {
     const body = await parseBody(request, createEmployeeSchema);
-    const employee = await createEmployeeService(body, user.role_name);
+    const employee = await createEmployeeService(body, user.role_name, {
+      user_id: user.user_id,
+      full_name: user.full_name,
+      role_name: user.role_name,
+    });
     return created(employee, "Pegawai baru berhasil ditambahkan.");
   },
   { roles: ["Owner", "Manager/SDM"] },
