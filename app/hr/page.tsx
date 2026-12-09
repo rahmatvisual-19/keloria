@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Lock, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
@@ -61,17 +61,23 @@ export default function HrPage() {
 
   // Form Payroll (Owner-only)
   const [selectedEmpId, setSelectedEmpId] = useState<string>("");
-  const [paymentDate, setPaymentDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10),
-  );
+  const [paymentDate, setPaymentDate] = useState<string>("");
   const [payType, setPayType] = useState<PayrollType>("Gaji Bulanan");
   const [gross, setGross] = useState<string>("0");
   const [kasbon, setKasbon] = useState<string>("0");
-  const [periodLabel, setPeriodLabel] = useState<string>(() => {
-    const now = new Date();
-    return now.toLocaleDateString("id-ID", { month: "short", year: "numeric" });
-  });
+  const [periodLabel, setPeriodLabel] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const now = new Date();
+      setPaymentDate((prev) => prev || now.toISOString().slice(0, 10));
+      setPeriodLabel(
+        (prev) => prev || now.toLocaleDateString("id-ID", { month: "short", year: "numeric" }),
+      );
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   // Filter Riwayat Penggajian
   const [filterEmpId, setFilterEmpId] = useState<string>("ALL");
@@ -199,7 +205,7 @@ export default function HrPage() {
     try {
       await createPayrollMutation.mutateAsync({
         user_id: Number(activeEmpId),
-        payment_date: paymentDate,
+        payment_date: paymentDate || new Date().toISOString().slice(0, 10),
         payment_type: payType,
         gross_amount: toDecimalString(Number(gross) || 0),
         kasbon_deduction: toDecimalString(Number(kasbon) || 0),
