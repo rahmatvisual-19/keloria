@@ -60,7 +60,7 @@ function EmployeeFormBody({
 
   const [fullName, setFullName] = useState(isEdit && initialUser ? initialUser.full_name : "");
   const [username, setUsername] = useState(isEdit && initialUser ? initialUser.username : "");
-  const [password, setPassword] = useState(isEdit ? "" : "Kelo#12345");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState(isEdit && initialUser ? (initialUser.phone ?? "") : "");
   const [roleName, setRoleName] = useState<RoleName>(
@@ -221,6 +221,7 @@ function EmployeeFormBody({
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
                     className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm"
                     required
                   />
