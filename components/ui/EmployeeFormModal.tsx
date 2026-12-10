@@ -13,7 +13,7 @@ export interface EmployeeModalUser {
   role_name: RoleName;
   employment_type: EmploymentType;
   pay_scheme: PayScheme;
-  base_salary: string;
+  base_salary?: string;
   start_date: string | null;
   end_date: string | null;
   status?: UserStatus;
@@ -60,7 +60,7 @@ function EmployeeFormBody({
 
   const [fullName, setFullName] = useState(isEdit && initialUser ? initialUser.full_name : "");
   const [username, setUsername] = useState(isEdit && initialUser ? initialUser.username : "");
-  const [password, setPassword] = useState(isEdit ? "" : "Kelo#12345");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState(isEdit && initialUser ? (initialUser.phone ?? "") : "");
   const [roleName, setRoleName] = useState<RoleName>(
@@ -73,7 +73,9 @@ function EmployeeFormBody({
     isEdit && initialUser ? initialUser.pay_scheme : "Mingguan",
   );
   const [baseSalary, setBaseSalary] = useState(
-    isEdit && initialUser ? String(Number(initialUser.base_salary)) : "0",
+    isEdit && initialUser && initialUser.base_salary !== undefined
+      ? String(Number(initialUser.base_salary))
+      : "0",
   );
   const [startDate, setStartDate] = useState(
     isEdit && initialUser ? (initialUser.start_date ?? "") : "",
@@ -219,6 +221,7 @@ function EmployeeFormBody({
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
                     className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm"
                     required
                   />
@@ -300,7 +303,7 @@ function EmployeeFormBody({
           {allowSalary && (
             <FormField
               label="Gaji Pokok (Rp)"
-              hint="Dapat diatur oleh Owner dan Manager/SDM."
+              hint="Hanya dapat diatur oleh Owner."
             >
               <input
                 type="number"

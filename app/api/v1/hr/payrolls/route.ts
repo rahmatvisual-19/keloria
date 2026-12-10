@@ -34,7 +34,11 @@ export const GET = withAuth(
 export const POST = withAuth(
   async (request, { user }) => {
     const body = await parseBody(request, createPayrollSchema);
-    const saved = await createPayrollService(body, user.user_id);
+    const saved = await createPayrollService(body, user.user_id, {
+      user_id: user.user_id,
+      full_name: user.full_name,
+      role_name: user.role_name,
+    });
     return created(saved, "Data penggajian berhasil dicatat.");
   },
   { roles: ["Owner"] },

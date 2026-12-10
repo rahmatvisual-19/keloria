@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, PackagePlus } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
 import { useToast } from "@/components/ui/Toast";
@@ -23,8 +23,15 @@ export function StockTab({ canViewSales, canEditScm }: StockTabProps) {
   const products = useMemo(() => productsQuery.data?.items ?? [], [productsQuery.data]);
   const [selectedProdId, setSelectedProdId] = useState<number>(0);
   const [prepQty, setPrepQty] = useState<number>(15);
-  const [prepDate, setPrepDate] = useState<string>(() => getTodayWib());
+  const [prepDate, setPrepDate] = useState<string>("");
   const [prepNote, setPrepNote] = useState<string>("");
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setPrepDate((prev) => prev || getTodayWib());
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
   const [prepHistory, setPrepHistory] = useState<
     { id: number; date: string; product: string; qty: number; note: string }[]
   >([]);

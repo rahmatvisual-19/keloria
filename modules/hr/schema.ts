@@ -26,6 +26,16 @@ export const updateEmployeeNonSensitiveSchema = z.object({
   phone: z.string().trim().max(30).optional().nullable(),
   employment_type: z.enum(["Tetap", "PKL"]).optional(),
   pay_scheme: z.enum(["Bulanan", "Mingguan"]).optional(),
+  start_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal mulai kerja tidak valid (YYYY-MM-DD).")
+    .optional()
+    .nullable(),
+  end_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal selesai tidak valid (YYYY-MM-DD).")
+    .optional()
+    .nullable(),
 });
 
 /**
@@ -37,6 +47,16 @@ export const createEmployeeSchema = z.object({
   phone: z.string().trim().max(30).optional().nullable(),
   employment_type: z.enum(["Tetap", "PKL"]),
   pay_scheme: z.enum(["Bulanan", "Mingguan"]),
+  start_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal mulai kerja tidak valid (YYYY-MM-DD).")
+    .optional()
+    .nullable(),
+  end_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal selesai tidak valid (YYYY-MM-DD).")
+    .optional()
+    .nullable(),
   username: z
     .string()
     .trim()

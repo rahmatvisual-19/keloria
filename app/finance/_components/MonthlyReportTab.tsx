@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Download, Lock } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { useMonthlyReportQuery } from "@/lib/api/finance";
@@ -18,21 +18,18 @@ interface MonthlyReportTabProps {
 }
 
 export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
-  const { showToast } = useToast();
-  const [reportMonth, setReportMonth] = useState<string>(() => getCurrentMonthWib());
-  const reportQuery = useMonthlyReportQuery(reportMonth, isManagerOrOwner);
+  const [reportMonth, setReportMonth] = useState<string>("");
+  const reportQuery = useMonthlyReportQuery(
+    reportMonth,
+    isManagerOrOwner && Boolean(reportMonth),
+  );
 
-  const handleDownloadReport = async (format: "pdf" | "excel") => {
-    try {
-      const ext = format === "pdf" ? "pdf" : "xlsx";
-      await openProtectedDocument(
-        `/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=${format}`,
-        `laporan-keuangan-${reportMonth}.${ext}`,
-      );
-    } catch (err) {
-      showToast(extractErrorMessage(err, `Gagal mengunduh laporan ${format.toUpperCase()}.`), "error");
-    }
-  };
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setReportMonth((prev) => prev || getCurrentMonthWib());
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const transactions = useMemo(() => {
     const data = reportQuery.data;
@@ -103,17 +100,19 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
               onChange={(e) => setReportMonth(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
             />
-            <button
-              type="button"
-              onClick={() => handleDownloadReport("pdf")}
+            <a
+              href={`/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5" />
               Unduh PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDownloadReport("excel")}
+            </a>
+            <a
+              href={`/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=excel`}
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
             >
               <Download className="h-3.5 w-3.5" />

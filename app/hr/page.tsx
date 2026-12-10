@@ -1,43 +1,89 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { Lock, Pencil, Plus, ShieldAlert } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Lock, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
-import { useAppStore } from "@/components/providers/AppStoreProvider";
+import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { ActionMenu } from "@/components/ui/ActionMenu";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { EmployeeFormModal, EmployeeFormValues } from "@/components/ui/EmployeeFormModal";
 import { FormField } from "@/components/ui/FormField";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
+import {
+  ApiEmployeeRow,
+  ApiPayrollRow,
+  useCreateEmployeeMutation,
+  useCreatePayrollMutation,
+  useDeletePayrollMutation,
+  useEmployeesQuery,
+  usePayrollsQuery,
+  useUpdateEmployeeMutation,
+} from "@/lib/api/hr";
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { subtractMoney, toDecimalString } from "@/lib/money";
-import { MockPayroll, MockUser } from "@/lib/mock/data";
 import { PayrollType } from "@/lib/types/domain";
 
 type HrTab = "employees" | "payroll";
 
+function formatPayrollTypeLabel(raw: ApiPayrollRow["payment_type"]): string {
+  return raw.replaceAll("_", " ");
+}
+
 export default function HrPage() {
-  const { isOwner, isManagerOrOwner, can, users, setUsers, payrolls, setPayrolls, logActivity } =
-    useAppStore();
+  const { isOwner, can, isAuthLoading } = useAuthSession();
   const { showToast } = useToast();
+
+  const canViewHr = can("HR", "view");
+  const employeesQuery = useEmployeesQuery(canViewHr);
+  const payrollsQuery = usePayrollsQuery(undefined, isOwner && canViewHr);
+
+  const createEmployeeMutation = useCreateEmployeeMutation();
+  const updateEmployeeMutation = useUpdateEmployeeMutation();
+  const createPayrollMutation = useCreatePayrollMutation();
+  const deletePayrollMutation = useDeletePayrollMutation();
+
+  const employees = useMemo(
+    () => employeesQuery.data?.items ?? [],
+    [employeesQuery.data],
+  );
+  const payrolls = useMemo(
+    () => payrollsQuery.data?.items ?? [],
+    [payrollsQuery.data],
+  );
 
   const [activeTab, setActiveTab] = useState<HrTab>("employees");
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
-  const [editingEmployee, setEditingEmployee] = useState<MockUser | null>(null);
+  const [editingEmployee, setEditingEmployee] = useState<ApiEmployeeRow | null>(null);
+  const [deletingPayroll, setDeletingPayroll] = useState<ApiPayrollRow | null>(null);
 
-  // Form Payroll
-  const [empId, setEmpId] = useState<number>(2);
+  // Form Payroll (Owner-only)
+  const [selectedEmpId, setSelectedEmpId] = useState<string>("");
+  const [paymentDate, setPaymentDate] = useState<string>("");
   const [payType, setPayType] = useState<PayrollType>("Gaji Bulanan");
-  const [gross, setGross] = useState<string>("4800000");
+  const [gross, setGross] = useState<string>("0");
   const [kasbon, setKasbon] = useState<string>("0");
-  const [periodLabel, setPeriodLabel] = useState<string>("Nov 2026");
+  const [periodLabel, setPeriodLabel] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
 
-  // Filter Riwayat Penggajian (Proses 5.3 PRD)
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const now = new Date();
+      setPaymentDate((prev) => prev || now.toISOString().slice(0, 10));
+      setPeriodLabel(
+        (prev) => prev || now.toLocaleDateString("id-ID", { month: "short", year: "numeric" }),
+      );
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  // Filter Riwayat Penggajian
   const [filterEmpId, setFilterEmpId] = useState<string>("ALL");
   const [filterPeriod, setFilterPeriod] = useState<string>("ALL");
+
+  const activeEmpId = selectedEmpId || (employees[0] ? String(employees[0].user_id) : "");
 
   const netPreview = useMemo(() => {
     const g = Number(gross) || 0;
@@ -46,14 +92,21 @@ export default function HrPage() {
   }, [gross, kasbon]);
 
   const uniquePeriods = useMemo(
-    () => Array.from(new Set(payrolls.map((p) => p.period_label))),
+    () =>
+      Array.from(
+        new Set(
+          payrolls
+            .map((p) => p.period_label)
+            .filter((label): label is string => Boolean(label && label.trim())),
+        ),
+      ),
     [payrolls],
   );
 
   const filteredPayrolls = useMemo(() => {
     return payrolls.filter((p) => {
       if (filterEmpId !== "ALL" && String(p.user_id) !== filterEmpId) return false;
-      if (filterPeriod !== "ALL" && p.period_label !== filterPeriod) return false;
+      if (filterPeriod !== "ALL" && (p.period_label ?? "") !== filterPeriod) return false;
       return true;
     });
   }, [payrolls, filterEmpId, filterPeriod]);
@@ -69,7 +122,7 @@ export default function HrPage() {
     );
   }, [filteredPayrolls]);
 
-  if (!can("HR", "view")) {
+  if (!isAuthLoading && !canViewHr) {
     return (
       <AppLayout>
         <div className="mx-auto flex max-w-lg flex-col items-center rounded-2xl border border-slate-200 bg-white px-8 py-14 text-center">
@@ -85,116 +138,116 @@ export default function HrPage() {
     );
   }
 
-  const handleSaveEmployee = (values: EmployeeFormValues) => {
-    if (modalMode === "create") {
-      const nextId = Math.max(0, ...users.map((u) => u.user_id)) + 1;
-      const assignedRole = isOwner
-        ? values.role_name
-        : values.role_name === "Anak PKL"
-          ? "Anak PKL"
-          : "Pegawai";
-      setUsers((prev) => [
-        ...prev,
-        {
-          user_id: nextId,
-          full_name: values.full_name,
-          username: values.username,
-          phone: values.phone || "-",
+  const handleSaveEmployee = async (values: EmployeeFormValues) => {
+    try {
+      if (modalMode === "create") {
+        const assignedRole = isOwner
+          ? values.role_name
+          : values.role_name === "Anak PKL"
+            ? "Anak PKL"
+            : "Pegawai";
+        await createEmployeeMutation.mutateAsync({
           role_name: assignedRole,
+          full_name: values.full_name,
+          phone: values.phone || null,
           employment_type: values.employment_type,
           pay_scheme: values.pay_scheme,
-          base_salary: isManagerOrOwner ? toDecimalString(values.base_salary) : "0.00",
-          start_date: values.start_date,
-          end_date: values.end_date,
-          status: "Aktif",
-          last_login: new Date().toISOString(),
-        },
-      ]);
-      logActivity(
-        "HR",
-        "CREATE",
-        values.username,
-        `Menambahkan pekerja baru ${values.full_name} (${assignedRole}).`,
-      );
+          start_date: values.start_date || null,
+          end_date: values.end_date || null,
+          username: values.username,
+          password: values.password,
+          ...(isOwner ? { base_salary: toDecimalString(values.base_salary) } : {}),
+        });
+        showToast(
+          `Pegawai ${values.full_name} berhasil ditambahkan`,
+          "success",
+          `Role: ${assignedRole}`,
+        );
+      } else if (modalMode === "edit" && editingEmployee) {
+        await updateEmployeeMutation.mutateAsync({
+          userId: editingEmployee.user_id,
+          payload: {
+            full_name: values.full_name,
+            phone: values.phone || null,
+            employment_type: values.employment_type,
+            pay_scheme: values.pay_scheme,
+            start_date: values.start_date || null,
+            end_date: values.end_date || null,
+          },
+        });
+        showToast(`Data pekerja ${values.full_name} berhasil diperbarui`);
+      }
+      setModalMode(null);
+      setEditingEmployee(null);
+    } catch (err) {
       showToast(
-        `Pegawai ${values.full_name} berhasil ditambahkan`,
-        "success",
-        `Role: ${assignedRole}`,
+        err instanceof Error ? err.message : "Gagal menyimpan data pekerja.",
+        "error",
       );
-    } else if (modalMode === "edit" && editingEmployee) {
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.user_id === editingEmployee.user_id
-            ? {
-                ...u,
-                full_name: values.full_name,
-                phone: values.phone || "-",
-                employment_type: values.employment_type,
-                pay_scheme: values.pay_scheme,
-                start_date: values.start_date,
-                end_date: values.end_date,
-                ...(isManagerOrOwner
-                  ? { base_salary: toDecimalString(values.base_salary) }
-                  : {}),
-                ...(isOwner ? { role_name: values.role_name } : {}),
-              }
-            : u,
-        ),
-      );
-      logActivity(
-        "HR",
-        "UPDATE",
-        editingEmployee.username,
-        `Memperbarui data pekerja ${values.full_name}.`,
-      );
-      showToast(`Data pekerja ${values.full_name} berhasil diperbarui`);
     }
-    setModalMode(null);
-    setEditingEmployee(null);
   };
 
-  const handleSavePayroll = (e: React.FormEvent) => {
+  const handleSavePayroll = async (e: React.FormEvent) => {
     e.preventDefault();
-    const emp = users.find((u) => u.user_id === empId);
-    if (!emp) return;
+    if (!activeEmpId) {
+      showToast("Pilih pekerja terlebih dahulu.", "error");
+      return;
+    }
+    if (Number(gross) <= 0) {
+      showToast("Nominal bruto harus lebih dari 0.", "error");
+      return;
+    }
     if (Number(kasbon) > Number(gross)) {
       showToast("Potongan kasbon tidak boleh melebihi bruto.", "error");
       return;
     }
 
-    setPayrolls((prev) => [
-      {
-        payroll_id: Math.max(0, ...prev.map((p) => p.payroll_id)) + 1,
-        user_id: emp.user_id,
-        employee_name: emp.full_name,
-        payment_date: new Date().toISOString().slice(0, 10),
+    try {
+      await createPayrollMutation.mutateAsync({
+        user_id: Number(activeEmpId),
+        payment_date: paymentDate || new Date().toISOString().slice(0, 10),
         payment_type: payType,
         gross_amount: toDecimalString(Number(gross) || 0),
         kasbon_deduction: toDecimalString(Number(kasbon) || 0),
-        net_amount: netPreview,
-        period_label: periodLabel.trim() || "Nov 2026",
-        notes: notes.trim() || "-",
-      },
-      ...prev,
-    ]);
-    logActivity(
-      "HR",
-      "CREATE",
-      emp.username,
-      `Mencatat ${payType} (${periodLabel.trim() || "Nov 2026"}) untuk ${emp.full_name} sebesar ${formatRupiah(netPreview)}.`,
-    );
-    setNotes("");
-    showToast("Data penggajian berhasil disimpan", "success", `Net dibayarkan: ${formatRupiah(netPreview)}`);
+        period_label: periodLabel.trim() || null,
+        notes: notes.trim() || null,
+      });
+      setNotes("");
+      showToast(
+        "Data penggajian berhasil disimpan",
+        "success",
+        `Net dibayarkan: ${formatRupiah(netPreview)}`,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal menyimpan data penggajian.",
+        "error",
+      );
+    }
   };
 
-  const employeeColumns: ColumnDef<MockUser>[] = [
+  const handleConfirmDeletePayroll = async () => {
+    if (!deletingPayroll) return;
+    try {
+      await deletePayrollMutation.mutateAsync(deletingPayroll.payroll_id);
+      showToast("Catatan penggajian berhasil dihapus");
+      setDeletingPayroll(null);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Gagal menghapus catatan penggajian.",
+        "error",
+      );
+    }
+  };
+
+  const employeeColumns: ColumnDef<ApiEmployeeRow>[] = [
     {
       key: "name",
       header: "Nama Pekerja",
       render: (u) => (
         <div>
           <p className="font-semibold text-slate-900">{u.full_name}</p>
-          <p className="text-xs text-slate-500">{u.phone}</p>
+          <p className="text-xs text-slate-500">{u.phone ?? "-"}</p>
         </div>
       ),
     },
@@ -218,7 +271,7 @@ export default function HrPage() {
       header: "Masa Kerja",
       render: (u) => (
         <div className="text-xs text-slate-700">
-          <p>Mulai: {formatDate(u.start_date)}</p>
+          <p>Mulai: {u.start_date ? formatDate(u.start_date) : "-"}</p>
           {u.end_date && <p className="text-slate-500">Selesai: {formatDate(u.end_date)}</p>}
         </div>
       ),
@@ -228,7 +281,7 @@ export default function HrPage() {
       header: "Gaji Pokok",
       align: "right",
       render: (u) =>
-        isManagerOrOwner ? (
+        isOwner && u.base_salary !== undefined ? (
           <span className="font-semibold text-slate-900">{formatRupiah(u.base_salary)}</span>
         ) : (
           <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
@@ -267,7 +320,7 @@ export default function HrPage() {
     },
   ];
 
-  const payrollColumns: ColumnDef<MockPayroll>[] = [
+  const payrollColumns: ColumnDef<ApiPayrollRow>[] = [
     {
       key: "date",
       header: "Tanggal",
@@ -278,15 +331,18 @@ export default function HrPage() {
       header: "Pekerja & Periode",
       render: (p) => (
         <div>
-          <p className="font-semibold text-slate-900">{p.employee_name}</p>
-          <p className="text-xs text-slate-500">{p.period_label}</p>
+          <p className="font-semibold text-slate-900">{p.employee.full_name}</p>
+          <p className="text-xs text-slate-500">{p.period_label ?? "-"}</p>
         </div>
       ),
     },
     {
       key: "type",
       header: "Jenis",
-      render: (p) => <StatusBadge status={p.payment_type} label={p.payment_type} />,
+      render: (p) => {
+        const label = formatPayrollTypeLabel(p.payment_type);
+        return <StatusBadge status={label} label={label} />;
+      },
     },
     {
       key: "gross",
@@ -304,7 +360,27 @@ export default function HrPage() {
       key: "net",
       header: "Net Diterima",
       align: "right",
-      render: (p) => <span className="font-bold text-emerald-900">{formatRupiah(p.net_amount)}</span>,
+      render: (p) => (
+        <span className="font-bold text-emerald-900">{formatRupiah(p.net_amount)}</span>
+      ),
+    },
+    {
+      key: "action",
+      header: "Aksi",
+      align: "center",
+      render: (p) => (
+        <ActionMenu
+          ariaLabel={`Aksi payroll ${p.employee.full_name}`}
+          items={[
+            {
+              label: "Hapus Catatan",
+              icon: <Trash2 className="h-3.5 w-3.5" />,
+              variant: "danger",
+              onClick: () => setDeletingPayroll(p),
+            },
+          ]}
+        />
+      ),
     },
   ];
 
@@ -357,50 +433,67 @@ export default function HrPage() {
 
       {activeTab === "employees" && (
         <DataTable
-          data={users}
+          data={employees}
           columns={employeeColumns}
           rowKey={(u) => u.user_id}
           searchPlaceholder="Cari nama pekerja..."
           searchKeys={(u) => `${u.full_name} ${u.role_name} ${u.employment_type}`}
+          emptyTitle={
+            employeesQuery.isLoading ? "Memuat data pekerja..." : "Belum ada data pekerja"
+          }
         />
       )}
 
       {activeTab === "payroll" &&
-        (isManagerOrOwner ? (
+        (isOwner ? (
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <h2 className="text-base font-bold text-slate-900">Input Penggajian / Kasbon</h2>
               <form onSubmit={handleSavePayroll} className="mt-4 space-y-3.5">
                 <FormField label="Pekerja" required>
                   <select
-                    value={empId}
+                    value={activeEmpId}
                     onChange={(e) => {
-                      const id = Number(e.target.value);
-                      setEmpId(id);
-                      const found = users.find((u) => u.user_id === id);
-                      if (found) setGross(String(Number(found.base_salary)));
+                      const val = e.target.value;
+                      setSelectedEmpId(val);
+                      const found = employees.find((u) => String(u.user_id) === val);
+                      if (found && found.base_salary !== undefined) {
+                        setGross(String(Number(found.base_salary)));
+                      }
                     }}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
-                    {users.map((u) => (
-                      <option key={u.user_id} value={u.user_id}>
+                    {employees.map((u) => (
+                      <option key={u.user_id} value={String(u.user_id)}>
                         {u.full_name} ({u.role_name})
                       </option>
                     ))}
                   </select>
                 </FormField>
 
-                <FormField label="Jenis Pembayaran" required>
-                  <select
-                    value={payType}
-                    onChange={(e) => setPayType(e.target.value as PayrollType)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  >
-                    <option value="Gaji Bulanan">Gaji Bulanan</option>
-                    <option value="Upah Mingguan">Upah Mingguan</option>
-                    <option value="Kasbon">Kasbon</option>
-                  </select>
-                </FormField>
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField label="Jenis Pembayaran" required>
+                    <select
+                      value={payType}
+                      onChange={(e) => setPayType(e.target.value as PayrollType)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      <option value="Gaji Bulanan">Gaji Bulanan</option>
+                      <option value="Upah Mingguan">Upah Mingguan</option>
+                      <option value="Kasbon">Kasbon</option>
+                    </select>
+                  </FormField>
+
+                  <FormField label="Tanggal Pembayaran" required>
+                    <input
+                      type="date"
+                      value={paymentDate}
+                      onChange={(e) => setPaymentDate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      required
+                    />
+                  </FormField>
+                </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <FormField label="Bruto (Rp)" required>
@@ -428,6 +521,7 @@ export default function HrPage() {
                     type="text"
                     value={periodLabel}
                     onChange={(e) => setPeriodLabel(e.target.value)}
+                    placeholder="Contoh: Nov 2026"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </FormField>
@@ -451,15 +545,15 @@ export default function HrPage() {
 
                 <button
                   type="submit"
-                  className="w-full rounded-lg bg-emerald-900 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
+                  disabled={createPayrollMutation.isPending}
+                  className="w-full rounded-lg bg-emerald-900 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
-                  Simpan Penggajian
+                  {createPayrollMutation.isPending ? "Menyimpan..." : "Simpan Penggajian"}
                 </button>
               </form>
             </div>
 
             <div className="space-y-4 lg:col-span-2">
-              {/* Ringkasan Total Periode Terfilter (Proses 5.3 PRD) */}
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <p className="text-[11px] font-semibold text-slate-500">Total Bruto</p>
@@ -486,7 +580,14 @@ export default function HrPage() {
                 columns={payrollColumns}
                 rowKey={(p) => p.payroll_id}
                 searchPlaceholder="Cari nama pekerja atau periode..."
-                searchKeys={(p) => `${p.employee_name} ${p.period_label} ${p.payment_type}`}
+                searchKeys={(p) =>
+                  `${p.employee.full_name} ${p.period_label ?? ""} ${formatPayrollTypeLabel(p.payment_type)}`
+                }
+                emptyTitle={
+                  payrollsQuery.isLoading
+                    ? "Memuat riwayat penggajian..."
+                    : "Belum ada catatan penggajian"
+                }
                 filters={
                   <>
                     <select
@@ -495,7 +596,7 @@ export default function HrPage() {
                       className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
                     >
                       <option value="ALL">Semua Pekerja</option>
-                      {users.map((u) => (
+                      {employees.map((u) => (
                         <option key={u.user_id} value={String(u.user_id)}>
                           {u.full_name}
                         </option>
@@ -522,10 +623,10 @@ export default function HrPage() {
           <div className="flex flex-col items-center rounded-xl border border-slate-200 bg-white p-12 text-center">
             <Lock className="h-8 w-8 text-slate-400" />
             <h3 className="mt-3 text-base font-bold text-slate-900">
-              Akses Khusus Owner &amp; Manager (403)
+              Akses Khusus Owner (403)
             </h3>
             <p className="mt-1 max-w-md text-sm text-slate-600">
-              Fitur penggajian dan kasbon hanya dapat diakses oleh Owner dan Manager/SDM.
+              Fitur penggajian dan kasbon hanya dapat diakses oleh Owner.
             </p>
           </div>
         ))}
@@ -534,14 +635,29 @@ export default function HrPage() {
         open={modalMode !== null}
         mode={modalMode ?? "create"}
         isOwner={isOwner}
-        canManageSalary={isManagerOrOwner}
+        canManageSalary={isOwner}
         initialUser={editingEmployee}
-        existingUsernames={users.map((u) => u.username)}
+        existingUsernames={employees.map((u) => u.username)}
         onSubmit={handleSaveEmployee}
         onClose={() => {
           setModalMode(null);
           setEditingEmployee(null);
         }}
+      />
+
+      <ConfirmDialog
+        open={deletingPayroll !== null}
+        title="Hapus Catatan Penggajian?"
+        description={
+          deletingPayroll
+            ? `Catatan ${formatPayrollTypeLabel(deletingPayroll.payment_type)} milik ${deletingPayroll.employee.full_name} sebesar ${formatRupiah(deletingPayroll.net_amount)} akan dihapus permanen dan laporan keuangan akan diperbarui.`
+            : ""
+        }
+        confirmLabel="Ya, Hapus"
+        danger
+        loading={deletePayrollMutation.isPending}
+        onConfirm={handleConfirmDeletePayroll}
+        onClose={() => setDeletingPayroll(null)}
       />
     </AppLayout>
   );

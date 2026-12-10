@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
 import { useToast } from "@/components/ui/Toast";
@@ -30,13 +30,21 @@ function ExpenseFormModalBody({
     editingExpense ? formatExpenseCategoryLabel(editingExpense.category) : "Operasional",
   );
   const [expenseDate, setExpenseDate] = useState<string>(
-    editingExpense ? editingExpense.expense_date.slice(0, 10) : getTodayWib(),
+    editingExpense ? editingExpense.expense_date.slice(0, 10) : "",
   );
   const [description, setDescription] = useState<string>(editingExpense?.description ?? "");
   const [amount, setAmount] = useState<string>(
     editingExpense ? String(Number(editingExpense.amount)) : "",
   );
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (editingExpense) return;
+    const id = window.setTimeout(() => {
+      setExpenseDate((prev) => prev || getTodayWib());
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [editingExpense]);
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
@@ -54,9 +62,10 @@ function ExpenseFormModalBody({
       return;
     }
 
+    const effectiveDate = expenseDate || getTodayWib();
     const payload = {
       category,
-      expense_date: expenseDate ? `${expenseDate}T12:00:00+07:00` : undefined,
+      expense_date: effectiveDate ? `${effectiveDate}T12:00:00+07:00` : undefined,
       description: description.trim(),
       amount: toDecimalString(numeric),
     };

@@ -18,10 +18,9 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
-import { useAppStore } from "@/components/providers/AppStoreProvider";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useStockAlertsQuery } from "@/lib/api/scm";
-import { ModuleCode, RoleName } from "@/lib/types/domain";
+import { ModuleCode } from "@/lib/types/domain";
 
 interface NavItem {
   href: string;
@@ -31,8 +30,6 @@ interface NavItem {
   ownerOnly?: boolean;
   badgeCount?: number;
 }
-
-const ALL_ROLES: RoleName[] = ["Owner", "Manager/SDM", "Pegawai", "Anak PKL"];
 
 function RealtimeClock() {
   const [now, setNow] = useState<Date | null>(null);
@@ -86,18 +83,16 @@ function RealtimeClock() {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, isAuthLoading, isOwner, can, loginAsRole } = useAppStore();
-  const { logoutSession } = useAuthSession();
-  const showRolePreview = process.env.NEXT_PUBLIC_ENABLE_ROLE_PREVIEW === "true";
+  const { sessionUser, isAuthLoading, isOwner, can, logoutSession } = useAuthSession();
   const canViewScm = can("SCM", "view");
-  const stockAlertsQuery = useStockAlertsQuery(Boolean(currentUser) && canViewScm);
+  const stockAlertsQuery = useStockAlertsQuery(Boolean(sessionUser) && canViewScm);
   const stockAlertCount = stockAlertsQuery.data?.count ?? 0;
 
   useEffect(() => {
-    if (!isAuthLoading && !currentUser) {
+    if (!isAuthLoading && !sessionUser) {
       router.replace("/login");
     }
-  }, [isAuthLoading, currentUser, router]);
+  }, [isAuthLoading, sessionUser, router]);
 
   if (isAuthLoading) {
     return (
@@ -107,7 +102,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!currentUser) {
+  if (!sessionUser) {
     return null;
   }
 
@@ -199,27 +194,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-
-        {/* Pratinjau cepat pergantian role (khusus mode dev bila diaktifkan) */}
-        {showRolePreview && (
-          <div className="border-t border-slate-200 bg-slate-50/80 p-3">
-            <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
-              Simulasi Role (Pratinjau UI)
-            </p>
-            <select
-              aria-label="Pilih simulasi role"
-              value={currentUser.role_name}
-              onChange={(e) => loginAsRole(e.target.value as RoleName)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-emerald-800 focus:outline-none"
-            >
-              {ALL_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </aside>
 
       {/* Area Utama */}
@@ -230,10 +204,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-3">
             <div className="text-right leading-tight">
-              <p className="text-sm font-semibold text-slate-900">{currentUser.full_name}</p>
-              <p className="text-xs text-slate-500">@{currentUser.username}</p>
+              <p className="text-sm font-semibold text-slate-900">{sessionUser.full_name}</p>
+              <p className="text-xs text-slate-500">@{sessionUser.username}</p>
             </div>
-            <StatusBadge status={currentUser.role_name} />
+            <StatusBadge status={sessionUser.role_name} />
             <button
               type="button"
               onClick={handleLogout}

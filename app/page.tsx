@@ -1,11 +1,15 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarCheck,
+  Clock,
   Factory,
+  LogIn,
+  LogOut,
   Package,
   ShoppingBag,
   TrendingUp,
@@ -23,52 +27,83 @@ import {
   YAxis,
 } from "recharts";
 import { AppLayout } from "@/components/layouts/AppLayout";
-import { useAppStore } from "@/components/providers/AppStoreProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useToast } from "@/components/ui/Toast";
+import { useClockInMutation, useClockOutMutation } from "@/lib/api/attendance";
+import { useDashboardData } from "@/lib/api/dashboard";
 import { formatDate, formatRupiah } from "@/lib/client/format";
-import { MONTHLY_SALES_COMPARISON } from "@/lib/mock/data";
+import { HttpClientError } from "@/lib/client/http";
+import { ATTENDANCE_STATUS_LABEL } from "@/lib/types/domain";
+import { getWibDateParts } from "@/modules/attendance/rules";
+
+function formatTimeWib(value: string | null | undefined): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return `${new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })
+    .format(date)
+    .replaceAll(".", ":")} WIB`;
+}
+
+function readBrowserLocation(): Promise<{ lat: number | null; lng: number | null }> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    return Promise.resolve({ lat: null, lng: null });
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          lat: Number(pos.coords.latitude.toFixed(7)),
+          lng: Number(pos.coords.longitude.toFixed(7)),
+        }),
+      () => resolve({ lat: null, lng: null }),
+      { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 },
+    );
+  });
+}
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof HttpClientError) return err.message || fallback;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
 
 export default function DashboardPage() {
+  const { showToast } = useToast();
+  const [attendanceMonth, setAttendanceMonth] = useState("");
+  const [locatingAction, setLocatingAction] = useState<"in" | "out" | null>(null);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setAttendanceMonth((prev) => prev || getWibDateParts().dateKey.slice(0, 7));
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
   const {
-    currentUser,
+    sessionUser,
     isOwner,
     isManagerOrOwner,
-    can,
-    orders,
-    invoices,
-    expenses,
-    payrolls,
-    products,
-    users,
-    lowStockProducts,
-  } = useAppStore();
+    permissions,
+    metrics,
+    isKpiLoading,
+    isChartLoading,
+    myAttendanceQuery,
+  } = useDashboardData(attendanceMonth);
 
-  const roleName = currentUser?.role_name ?? "Anak PKL";
+  const clockInMutation = useClockInMutation();
+  const clockOutMutation = useClockOutMutation();
+
+  const roleName = sessionUser?.role_name ?? "Pegawai";
   const isPkl = roleName === "Anak PKL";
-  const hideMoney = isPkl && !can("FINANCE", "view");
-
-  const totalOrderValue = orders.reduce((acc, o) => acc + Number(o.total_amount), 0);
-  const activeOrderCount = orders.filter(
-    (o) => o.order_status !== "Selesai" && o.order_status !== "Dibatalkan",
-  ).length;
-  const activeProductionCount = orders.filter((o) =>
-    ["DP_Lunas", "Produksi", "Packing", "Karantina", "Siap_Kirim"].includes(o.order_status),
-  ).length;
-  const shippingCount = orders.filter((o) =>
-    ["Siap_Kirim", "Dikirim"].includes(o.order_status),
-  ).length;
-  const unpaidInvoices = invoices.filter((i) => i.payment_status !== "Lunas");
-  const totalReceivables = unpaidInvoices.reduce(
-    (acc, i) => acc + Math.max(0, Number(i.total_billed) - Number(i.amount_paid)),
-    0,
-  );
-  const kasMasuk = invoices.reduce((acc, i) => acc + Number(i.amount_paid), 0);
-  const kasKeluar =
-    expenses.reduce((acc, e) => acc + Number(e.amount), 0) +
-    payrolls.reduce((acc, p) => acc + Number(p.net_amount), 0);
-  const labaBersih = kasMasuk - kasKeluar;
-  const activeEmployeeCount = users.filter((u) => u.status === "Aktif").length;
+  const hideMoney = !permissions.canViewFinance;
 
   const dashboardDescription = isOwner
     ? "Dasbor Eksekutif UMKM Keloria — performa penjualan Online vs PO Besar, arus kas, piutang, dan laba bersih."
@@ -76,38 +111,102 @@ export default function DashboardPage() {
       ? "Ringkasan operasional, keuangan, dan SDM — pesanan aktif, progres produksi, piutang, dan tim aktif."
       : hideMoney
         ? "Ringkasan operasional harian — pesanan aktif, progres produksi & pengiriman, serta stok produk."
-        : "Ringkasan operasional harian & tagihan berjalan — pesanan, produksi, stok online, dan verifikasi invoice.";
+        : isPkl
+          ? "Ringkasan operasional harian & pantauan tagihan berjalan — pesanan, produksi, stok online, dan absensi."
+          : "Ringkasan operasional harian & tagihan berjalan — pesanan, produksi, stok online, dan verifikasi invoice.";
+
+  const myAtt = myAttendanceQuery.data;
+  const todayAtt = myAtt?.today ?? null;
+  const attSettings = myAtt?.settings;
+  const canQuickClockIn = !myAttendanceQuery.isLoading && !todayAtt;
+  const canQuickClockOut =
+    !myAttendanceQuery.isLoading &&
+    Boolean(
+      todayAtt &&
+        !todayAtt.clock_out_at &&
+        (todayAtt.status === "Hadir" || todayAtt.status === "Terlambat"),
+    );
+
+  const handleQuickClockIn = async () => {
+    setLocatingAction("in");
+    try {
+      const coords = await readBrowserLocation();
+      const row = await clockInMutation.mutateAsync({
+        latitude: coords.lat,
+        longitude: coords.lng,
+      });
+      showToast(
+        `Absen masuk tercatat (${ATTENDANCE_STATUS_LABEL[row.status]})`,
+        row.status === "Terlambat" ? "info" : "success",
+        `Pukul ${formatTimeWib(row.clock_in_at)}`,
+      );
+    } catch (err) {
+      showToast("Gagal absen masuk", "error", extractErrorMessage(err, "Silakan coba lagi."));
+    } finally {
+      setLocatingAction(null);
+    }
+  };
+
+  const handleQuickClockOut = async () => {
+    setLocatingAction("out");
+    try {
+      const coords = await readBrowserLocation();
+      const row = await clockOutMutation.mutateAsync({
+        latitude: coords.lat,
+        longitude: coords.lng,
+      });
+      showToast(
+        "Absen pulang tercatat",
+        "success",
+        `Pulang pukul ${formatTimeWib(row.clock_out_at)}`,
+      );
+    } catch (err) {
+      showToast("Gagal absen pulang", "error", extractErrorMessage(err, "Silakan coba lagi."));
+    } finally {
+      setLocatingAction(null);
+    }
+  };
 
   return (
     <AppLayout>
       <PageHeader
-        title={`Selamat datang, ${currentUser?.full_name ?? "Pengguna"}`}
+        title={`Selamat datang, ${sessionUser?.full_name ?? "Pengguna"}`}
         description={dashboardDescription}
         actions={
-          <Link
-            href="/sales"
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
-          >
-            + Buat Pesanan Baru
-          </Link>
+          permissions.canCreateSales ? (
+            <Link
+              href="/sales"
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+            >
+              + Buat Pesanan Baru
+            </Link>
+          ) : (
+            <Link
+              href="/absensi"
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+            >
+              <CalendarCheck className="h-4 w-4" />
+              Buka Absensi
+            </Link>
+          )
         }
       />
 
       {/* Banner Alert Stock jika ada produk <= batas minimum */}
-      {lowStockProducts.length > 0 && (
+      {permissions.canViewScm && metrics.lowStockCount > 0 && (
         <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
             <div>
               <p className="text-sm font-semibold text-amber-950">
-                Peringatan Stok Online ({lowStockProducts.length} produk mencapai/di bawah batas
+                Peringatan Stok Online ({metrics.lowStockCount} produk mencapai/di bawah batas
                 minimum)
               </p>
               <p className="mt-0.5 text-xs text-amber-800">
-                {lowStockProducts
+                {metrics.lowStockItems
                   .map(
                     (p) =>
-                      `${p.product_name} ${p.variant_size} (stok: ${p.stock_online}, min: ${p.min_stock_threshold})`,
+                      `${p.product_name}${p.variant_size ? ` ${p.variant_size}` : ""} (stok: ${p.stock_online}, min: ${p.min_stock_threshold})`,
                   )
                   .join(" • ")}
               </p>
@@ -123,8 +222,93 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Kartu KPI Utama (disesuaikan per Role) */}
-      {hideMoney ? (
+      {/* Kartu Pintasan Cepat Absensi Hari Ini (Semua Role) */}
+      <div className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-800">
+            <CalendarCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-bold text-slate-900">Absensi Hari Ini</p>
+              {todayAtt ? (
+                <StatusBadge status={todayAtt.status} />
+              ) : !myAttendanceQuery.isLoading ? (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                  Belum Absen Masuk
+                </span>
+              ) : null}
+            </div>
+            {myAttendanceQuery.isLoading || !myAtt ? (
+              <Skeleton className="mt-1.5 h-4 w-56" />
+            ) : (
+              <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5 text-slate-400" />
+                  Jam kerja {attSettings?.work_start_time ?? "08:00"}–
+                  {attSettings?.work_end_time ?? "17:00"} WIB
+                </span>
+                {todayAtt?.clock_in_at && (
+                  <span>• Masuk: {formatTimeWib(todayAtt.clock_in_at)}</span>
+                )}
+                {todayAtt?.clock_out_at && (
+                  <span>• Pulang: {formatTimeWib(todayAtt.clock_out_at)}</span>
+                )}
+                {!todayAtt && <span>• Bulan ini: {myAtt.summary.Hadir} Hadir, {myAtt.summary.Terlambat} Terlambat</span>}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canQuickClockIn && (
+            <button
+              type="button"
+              disabled={clockInMutation.isPending || locatingAction === "in"}
+              onClick={handleQuickClockIn}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              {locatingAction === "in" || clockInMutation.isPending
+                ? "Mencatat..."
+                : "Absen Masuk"}
+            </button>
+          )}
+          {canQuickClockOut && (
+            <button
+              type="button"
+              disabled={clockOutMutation.isPending || locatingAction === "out"}
+              onClick={handleQuickClockOut}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              {locatingAction === "out" || clockOutMutation.isPending
+                ? "Mencatat..."
+                : "Absen Pulang"}
+            </button>
+          )}
+          <Link
+            href="/absensi"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Rekap Absensi
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Kartu KPI Utama (disesuaikan per Role & Izin) */}
+      {isKpiLoading ? (
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="mt-3 h-7 w-32" />
+              <Skeleton className="mt-2 h-3.5 w-40" />
+            </div>
+          ))}
+        </div>
+      ) : hideMoney ? (
         <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
@@ -132,21 +316,25 @@ export default function DashboardPage() {
               <ShoppingBag className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {activeOrderCount} Order
+              {metrics.activeOrderCount} Order
             </p>
-            <p className="mt-1 text-xs text-slate-500">{orders.length} total pesanan tercatat</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {metrics.totalOrdersCount} total pesanan tercatat
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Antrean Produksi &amp; Kirim</span>
+              <span className="text-xs font-semibold text-slate-500">
+                Antrean Produksi &amp; Kirim
+              </span>
               <Factory className="h-4 w-4 text-sky-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {activeProductionCount} Order
+              {metrics.activeProductionCount} Order
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {shippingCount} siap kirim / sedang dikirim
+              {metrics.shippingCount} siap kirim / sedang dikirim
             </p>
           </div>
 
@@ -156,7 +344,7 @@ export default function DashboardPage() {
               <AlertTriangle className="h-4 w-4 text-red-600" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {lowStockProducts.length} SKU
+              {metrics.lowStockCount} SKU
             </p>
             <p className="mt-1 text-xs text-slate-500">Perlu persiapan stok produk jadi</p>
           </div>
@@ -167,7 +355,7 @@ export default function DashboardPage() {
               <Package className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {products.length} Produk
+              {metrics.products.length} Produk
             </p>
             <p className="mt-1 text-xs text-slate-500">Tersedia untuk input PO &amp; Online</p>
           </div>
@@ -180,20 +368,26 @@ export default function DashboardPage() {
               <ShoppingBag className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatRupiah(totalOrderValue)}
+              {formatRupiah(metrics.totalOrderValue)}
             </p>
-            <p className="mt-1 text-xs text-slate-500">{orders.length} pesanan tercatat bulan ini</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {metrics.totalOrdersCount} pesanan tercatat (non-batal)
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Laba Bersih (Arus Kas)</span>
+              <span className="text-xs font-semibold text-slate-500">
+                Laba Bersih (Arus Kas)
+              </span>
               <TrendingUp className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-emerald-900 tabular-nums">
-              {formatRupiah(labaBersih)}
+              {formatRupiah(metrics.labaBersih)}
             </p>
-            <p className="mt-1 text-xs text-slate-500">Kas masuk {formatRupiah(kasMasuk)}</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Kas masuk {formatRupiah(metrics.kasMasuk)}
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -202,10 +396,10 @@ export default function DashboardPage() {
               <Wallet className="h-4 w-4 text-amber-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatRupiah(totalReceivables)}
+              {formatRupiah(metrics.totalReceivables)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {unpaidInvoices.length} invoice menunggu verifikasi
+              {metrics.unpaidInvoiceCount} invoice menunggu pelunasan
             </p>
           </div>
 
@@ -215,10 +409,10 @@ export default function DashboardPage() {
               <AlertTriangle className="h-4 w-4 text-red-600" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {lowStockProducts.length} SKU
+              {metrics.lowStockCount} SKU
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {activeProductionCount} order sedang di jalur SCM
+              {metrics.activeProductionCount} order sedang di jalur SCM
             </p>
           </div>
         </div>
@@ -230,18 +424,22 @@ export default function DashboardPage() {
               <ShoppingBag className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatRupiah(totalOrderValue)}
+              {formatRupiah(metrics.totalOrderValue)}
             </p>
-            <p className="mt-1 text-xs text-slate-500">{orders.length} pesanan tercatat bulan ini</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {metrics.totalOrdersCount} pesanan tercatat
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Antrean Produksi &amp; Kirim</span>
+              <span className="text-xs font-semibold text-slate-500">
+                Antrean Produksi &amp; Kirim
+              </span>
               <Factory className="h-4 w-4 text-sky-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {activeProductionCount} Order
+              {metrics.activeProductionCount} Order
             </p>
             <p className="mt-1 text-xs text-slate-500">Sedang diproses di jalur SCM</p>
           </div>
@@ -252,10 +450,10 @@ export default function DashboardPage() {
               <Wallet className="h-4 w-4 text-amber-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatRupiah(totalReceivables)}
+              {formatRupiah(metrics.totalReceivables)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {unpaidInvoices.length} invoice menunggu verifikasi
+              {metrics.unpaidInvoiceCount} invoice menunggu pelunasan
             </p>
           </div>
 
@@ -265,11 +463,10 @@ export default function DashboardPage() {
               <Users className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {activeEmployeeCount} Orang
+              {metrics.activeEmployeeCount} Orang
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {users.filter((u) => u.employment_type === "PKL").length} Anak PKL •{" "}
-              {lowStockProducts.length} alert stok
+              {metrics.pklCount} Anak PKL • {metrics.lowStockCount} alert stok
             </p>
           </div>
         </div>
@@ -281,18 +478,22 @@ export default function DashboardPage() {
               <ShoppingBag className="h-4 w-4 text-emerald-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {activeOrderCount} Order
+              {metrics.activeOrderCount} Order
             </p>
-            <p className="mt-1 text-xs text-slate-500">{orders.length} total pesanan bulan ini</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {metrics.totalOrdersCount} total pesanan tercatat
+            </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-500">Antrean Produksi &amp; Kirim</span>
+              <span className="text-xs font-semibold text-slate-500">
+                Antrean Produksi &amp; Kirim
+              </span>
               <Factory className="h-4 w-4 text-sky-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {activeProductionCount} Order
+              {metrics.activeProductionCount} Order
             </p>
             <p className="mt-1 text-xs text-slate-500">Sedang diproses di jalur SCM</p>
           </div>
@@ -303,10 +504,10 @@ export default function DashboardPage() {
               <Wallet className="h-4 w-4 text-amber-700" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {formatRupiah(totalReceivables)}
+              {formatRupiah(metrics.totalReceivables)}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {unpaidInvoices.length} invoice menunggu verifikasi
+              {metrics.unpaidInvoiceCount} invoice belum lunas
             </p>
           </div>
 
@@ -316,7 +517,7 @@ export default function DashboardPage() {
               <AlertTriangle className="h-4 w-4 text-red-600" />
             </div>
             <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
-              {lowStockProducts.length} SKU
+              {metrics.lowStockCount} SKU
             </p>
             <p className="mt-1 text-xs text-slate-500">Perlu persiapan stok produk jadi</p>
           </div>
@@ -342,29 +543,47 @@ export default function DashboardPage() {
                 Lihat Dasbor Penjualan →
               </Link>
             </div>
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={MONTHLY_SALES_COMPARISON}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                  <YAxis
-                    tick={{ fontSize: 11 }}
-                    tickFormatter={(v) => `${Math.round(Number(v) / 1_000_000)}jt`}
-                  />
-                  <Tooltip
-                    formatter={(value) => formatRupiah(Number(value))}
-                    contentStyle={{
-                      borderRadius: "10px",
-                      borderColor: "#e2e8f0",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Legend wrapperStyle={{ fontSize: "12px" }} />
-                  <Bar dataKey="b2b_omzet" name="Omzet B2B (PO Besar)" fill="#14532d" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="b2c_omzet" name="Omzet B2C (Online)" fill="#0d9488" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            {isChartLoading ? (
+              <Skeleton className="h-72 w-full" />
+            ) : metrics.chartData.length === 0 ? (
+              <div className="flex h-72 items-center justify-center rounded-lg border border-dashed border-slate-200 text-xs text-slate-500">
+                Belum ada transaksi penjualan pada 6 bulan terakhir untuk ditampilkan di grafik.
+              </div>
+            ) : (
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={metrics.chartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="month" tick={{ fontSize: 12 }} />
+                    <YAxis
+                      tick={{ fontSize: 11 }}
+                      tickFormatter={(v) => `${Math.round(Number(v) / 1_000_000)}jt`}
+                    />
+                    <Tooltip
+                      formatter={(value) => formatRupiah(Number(value))}
+                      contentStyle={{
+                        borderRadius: "10px",
+                        borderColor: "#e2e8f0",
+                        fontSize: "12px",
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: "12px" }} />
+                    <Bar
+                      dataKey="b2b_omzet"
+                      name="Omzet B2B (PO Besar)"
+                      fill="#14532d"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="b2c_omzet"
+                      name="Omzet B2C (Online)"
+                      fill="#0d9488"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
@@ -373,44 +592,67 @@ export default function DashboardPage() {
             </h2>
             <p className="mt-1 text-xs text-slate-500">
               {hideMoney
-                ? "Fokus operasional harian Sales & SCM. Data keuangan dan penggajian disembunyikan untuk role Anak PKL."
+                ? "Fokus operasional harian Sales & SCM. Akses data keuangan dan penggajian sedang disembunyikan untuk akun ini."
                 : isManagerOrOwner
-                  ? "Anda memiliki akses penuh operasional Sales, SCM, Finance (termasuk Laporan Bulanan), serta HR & Payroll."
-                  : "Grafik eksekutif omzet & laba bersih hanya tersedia untuk Owner. Gunakan pintasan di bawah untuk pekerjaan harian Anda."}
+                  ? "Anda memiliki akses penuh operasional Sales, SCM, Finance (termasuk Laporan Bulanan), SDM, serta rekap absensi tim."
+                  : isPkl
+                    ? "Anda dapat mencatat pesanan, memproses produksi, dan memantau tagihan (tanpa verifikasi pembayaran)."
+                    : "Grafik eksekutif omzet & laba bersih hanya tersedia untuk Owner. Gunakan pintasan di bawah untuk pekerjaan harian Anda."}
             </p>
             <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Link
-                href="/sales"
-                className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
-              >
-                <p className="text-sm font-semibold text-slate-900">Catat Pesanan</p>
-                <p className="mt-1 text-xs text-slate-500">Input PO B2B atau pesanan ritel B2C</p>
-              </Link>
-              <Link
-                href="/scm"
-                className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
-              >
-                <p className="text-sm font-semibold text-slate-900">Papan Produksi</p>
-                <p className="mt-1 text-xs text-slate-500">Perbarui status produksi &amp; resi kirim</p>
-              </Link>
-              {can("FINANCE", "view") && (
+              {permissions.canViewSales && (
+                <Link
+                  href="/sales"
+                  className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
+                >
+                  <p className="text-sm font-semibold text-slate-900">Catat Pesanan</p>
+                  <p className="mt-1 text-xs text-slate-500">Input PO B2B atau pesanan ritel B2C</p>
+                </Link>
+              )}
+              {permissions.canViewScm && (
+                <Link
+                  href="/scm"
+                  className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
+                >
+                  <p className="text-sm font-semibold text-slate-900">Papan Produksi</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Perbarui status produksi &amp; resi kirim
+                  </p>
+                </Link>
+              )}
+              {permissions.canViewFinance && (
                 <Link
                   href="/finance"
                   className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
                 >
                   <p className="text-sm font-semibold text-slate-900">Invoice &amp; Biaya</p>
-                  <p className="mt-1 text-xs text-slate-500">Verifikasi pembayaran &amp; catat pengeluaran</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {isPkl
+                      ? "Pantau daftar invoice & status pembayaran"
+                      : "Verifikasi pembayaran & catat pengeluaran"}
+                  </p>
                 </Link>
               )}
-              {can("HR", "view") && (
+              {permissions.canViewHr && (
                 <Link
                   href="/hr"
                   className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
                 >
-                  <p className="text-sm font-semibold text-slate-900">HR &amp; Penggajian</p>
-                  <p className="mt-1 text-xs text-slate-500">Kelola data pegawai, PKL, gaji &amp; kasbon</p>
+                  <p className="text-sm font-semibold text-slate-900">HR &amp; Pekerja</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Kelola data pegawai tetap &amp; anak PKL
+                  </p>
                 </Link>
               )}
+              <Link
+                href="/absensi"
+                className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
+              >
+                <p className="text-sm font-semibold text-slate-900">Absensi Kehadiran</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Absen masuk/pulang &amp; rekap kehadiran
+                </p>
+              </Link>
               <Link
                 href="/panduan"
                 className="rounded-xl border border-slate-200 p-4 transition-colors hover:border-emerald-700 hover:bg-emerald-50/40"
@@ -426,38 +668,57 @@ export default function DashboardPage() {
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-base font-bold text-slate-900">Pesanan Terbaru</h2>
-            <Link href="/sales" className="text-xs font-semibold text-emerald-800 hover:underline">
-              Semua →
-            </Link>
+            {permissions.canViewSales && (
+              <Link href="/sales" className="text-xs font-semibold text-emerald-800 hover:underline">
+                Semua →
+              </Link>
+            )}
           </div>
-          <div className="space-y-3">
-            {orders.slice(0, 5).map((order) => (
-              <div
-                key={order.order_id}
-                className="rounded-lg border border-slate-100 bg-slate-50/70 p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900">{order.order_number}</span>
-                  <StatusBadge status={order.order_status} />
+          {!permissions.canViewSales ? (
+            <p className="py-8 text-center text-xs text-slate-500">
+              Anda tidak memiliki izin melihat daftar pesanan Sales.
+            </p>
+          ) : isKpiLoading ? (
+            <div className="space-y-3">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-16 w-full rounded-lg" />
+              ))}
+            </div>
+          ) : metrics.orders.length === 0 ? (
+            <p className="py-8 text-center text-xs text-slate-500">
+              Belum ada pesanan tercatat.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {metrics.orders.slice(0, 5).map((order) => (
+                <div
+                  key={order.order_id}
+                  className="rounded-lg border border-slate-100 bg-slate-50/70 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">{order.order_number}</span>
+                    <StatusBadge status={order.order_status} />
+                  </div>
+                  <p className="mt-1 truncate text-xs font-medium text-slate-700">
+                    {order.customer.customer_name}
+                  </p>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>{formatDate(order.order_date)}</span>
+                    {hideMoney ? (
+                      <span className="font-semibold text-slate-700">
+                        {order.order_channel === "PO_Besar" ? "PO Besar" : "Online"} •{" "}
+                        {order._count.items} jenis produk
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-slate-900 tabular-nums">
+                        {formatRupiah(order.total_amount)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="mt-1 truncate text-xs font-medium text-slate-700">
-                  {order.customer_name}
-                </p>
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>{formatDate(order.order_date)}</span>
-                  {hideMoney ? (
-                    <span className="font-semibold text-slate-700">
-                      {order.order_channel} • {order.items.reduce((s, it) => s + it.qty, 0)} unit
-                    </span>
-                  ) : (
-                    <span className="font-semibold text-slate-900 tabular-nums">
-                      {formatRupiah(order.total_amount)}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </AppLayout>
