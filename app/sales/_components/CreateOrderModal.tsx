@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Trash2, UserPlus, X } from "lucide-react";
+import { Trash2, UserPlus } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import {
   SalesCustomer,
@@ -24,10 +26,11 @@ interface CreateOrderModalProps {
 }
 
 function CreateOrderModalBody({
+  open,
   activeCustomers,
   activeProducts,
   onClose,
-}: Omit<CreateOrderModalProps, "open">) {
+}: CreateOrderModalProps) {
   const { showToast } = useToast();
   const createOrderMutation = useCreateOrderMutation();
   const createCustomerMutation = useCreateCustomerMutation();
@@ -193,21 +196,17 @@ function CreateOrderModalBody({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-          <h2 className="text-lg font-bold text-slate-900">Buat Pesanan Baru</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+  const isBusy = createOrderMutation.isPending || createCustomerMutation.isPending;
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Buat Pesanan Baru"
+      size="2xl"
+      preventClose={isBusy}
+    >
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField label="Kanal & Skema Pembayaran" required>
               <select
@@ -286,14 +285,16 @@ function CreateOrderModalBody({
                   placeholder="Alamat lengkap"
                   className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
-                <button
+                <LoadingButton
                   type="button"
-                  disabled={createCustomerMutation.isPending}
+                  size="sm"
+                  variant="primary"
+                  loading={createCustomerMutation.isPending}
+                  loadingText="Menyimpan..."
                   onClick={handleAddInlineCustomer}
-                  className="rounded-lg bg-emerald-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
-                  {createCustomerMutation.isPending ? "Menyimpan..." : "Pakai Pelanggan Ini"}
-                </button>
+                  Pakai Pelanggan Ini
+                </LoadingButton>
               </div>
             </div>
           )}
@@ -459,26 +460,27 @@ function CreateOrderModalBody({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
-            <button
-              type="button"
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
               onClick={onClose}
-              disabled={createOrderMutation.isPending}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              disabled={isBusy}
+              className="w-full sm:w-auto"
             >
               Batal
-            </button>
-            <button
+            </LoadingButton>
+            <LoadingButton
               type="submit"
-              disabled={createOrderMutation.isPending}
-              className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              variant="primary"
+              loading={createOrderMutation.isPending}
+              loadingText="Menyimpan..."
+              className="w-full sm:w-auto"
             >
-              {createOrderMutation.isPending ? "Menyimpan..." : "Simpan Pesanan"}
-            </button>
+              Simpan Pesanan
+            </LoadingButton>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

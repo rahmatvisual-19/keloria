@@ -1,7 +1,5 @@
 "use client";
 
-import React from "react";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { HttpClientError } from "@/lib/client/http";
 import { ScmOrder } from "@/lib/api/scm";
 import { B2B_STATUS_FLOW, B2C_STATUS_FLOW, OrderStatus } from "@/lib/types/domain";
@@ -51,16 +49,6 @@ export function extractErrorMessage(err: unknown, fallback: string): string {
   }
   if (err instanceof Error && err.message) return err.message;
   return fallback;
-}
-
-export function TableLoadingState({ rows = 6 }: { rows?: number }) {
-  return (
-    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-      {Array.from({ length: rows }).map((_, idx) => (
-        <Skeleton key={idx} className="h-9 w-full" />
-      ))}
-    </div>
-  );
 }
 
 export function isEligibleBomOrder(orderStatus: OrderStatus): boolean {

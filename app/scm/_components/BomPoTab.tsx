@@ -5,6 +5,9 @@ import { ArrowRight, Building2, Calculator, ExternalLink, FileText } from "lucid
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import {
@@ -19,7 +22,7 @@ import {
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { openProtectedDocument } from "@/lib/client/http";
 import { addMoney, multiplyMoney, toDecimalString } from "@/lib/money";
-import { extractErrorMessage, isEligibleBomOrder, TableLoadingState } from "./utils";
+import { extractErrorMessage, isEligibleBomOrder } from "./utils";
 
 interface BomPoTabProps {
   orders: ScmOrder[];
@@ -370,7 +373,16 @@ export function BomPoTab({
 
         {bomQuery.isLoading && effectiveOrderId !== null ? (
           <div className="mt-4">
-            <TableLoadingState rows={3} />
+            <TableSkeleton rows={3} columns={5} />
+          </div>
+        ) : bomQuery.isError && effectiveOrderId !== null ? (
+          <div className="mt-4">
+            <QueryErrorState
+              title="Gagal menghitung BOM"
+              message="Tidak dapat memuat rincian kebutuhan bahan baku untuk pesanan ini."
+              onRetry={() => void bomQuery.refetch()}
+              retrying={bomQuery.isFetching}
+            />
           </div>
         ) : effectiveOrderId !== null && bomRequirements.length === 0 ? (
           <p className="mt-4 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-center text-xs text-slate-500">
@@ -513,24 +525,30 @@ export function BomPoTab({
 
         {canCreateScm && bomRequirements.length > 0 && groupedPoBySupplier.length > 0 && (
           <div className="mt-4 flex justify-end">
-            <button
+            <LoadingButton
               type="button"
-              disabled={createPoMutation.isPending}
+              variant="primary"
+              loading={createPoMutation.isPending}
+              loadingText="Membuat PO..."
               onClick={handleCreateSupplierPo}
-              className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
-              {createPoMutation.isPending
-                ? "Membuat PO..."
-                : groupedPoBySupplier.length > 1
-                  ? `Buat ${groupedPoBySupplier.length} PO ke Supplier`
-                  : "Buat PO ke Supplier"}
-            </button>
+              {groupedPoBySupplier.length > 1
+                ? `Buat ${groupedPoBySupplier.length} PO ke Supplier`
+                : "Buat PO ke Supplier"}
+            </LoadingButton>
           </div>
         )}
       </div>
 
       {poListQuery.isLoading ? (
-        <TableLoadingState rows={5} />
+        <TableSkeleton rows={5} columns={6} showToolbar />
+      ) : poListQuery.isError ? (
+        <QueryErrorState
+          title="Gagal memuat daftar PO Supplier"
+          message="Tidak dapat mengambil data Purchase Order dari server."
+          onRetry={() => void poListQuery.refetch()}
+          retrying={poListQuery.isFetching}
+        />
       ) : (
         <DataTable
           data={purchaseOrders}

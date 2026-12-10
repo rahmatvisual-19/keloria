@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { ExternalLink, Lock, X } from "lucide-react";
+import { ExternalLink, Lock } from "lucide-react";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { FinanceExpenseItem } from "@/lib/api/finance";
@@ -16,10 +18,10 @@ interface ExpenseDetailModalProps {
 
 export function ExpenseDetailModal({ expense, onClose }: ExpenseDetailModalProps) {
   const { showToast } = useToast();
-  if (!expense) return null;
-
-  const categoryLabel = formatExpenseCategoryLabel(expense.category);
-  const isScmReadOnly = expense.category === "Pembelian_Supplier" || expense.po_id !== null;
+  const categoryLabel = expense ? formatExpenseCategoryLabel(expense.category) : "";
+  const isScmReadOnly = Boolean(
+    expense && (expense.category === "Pembelian_Supplier" || expense.po_id !== null),
+  );
 
   const handleOpenPoProof = async (poId: number) => {
     try {
@@ -30,28 +32,33 @@ export function ExpenseDetailModal({ expense, onClose }: ExpenseDetailModalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-start justify-between border-b border-slate-200 pb-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">Detail Catatan Biaya</h2>
-              <StatusBadge status={categoryLabel} label={categoryLabel} />
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Tanggal: {formatDate(expense.expense_date)} • Dicatat oleh {expense.recorder.full_name}
-            </p>
+    <Modal
+      open={expense !== null}
+      onClose={onClose}
+      size="lg"
+      title={
+        expense ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Detail Catatan Biaya</span>
+            <StatusBadge status={categoryLabel} label={categoryLabel} />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="mt-4 space-y-4 text-xs">
+        ) : (
+          "Detail Catatan Biaya"
+        )
+      }
+      subtitle={
+        expense
+          ? `Tanggal: ${formatDate(expense.expense_date)} • Dicatat oleh ${expense.recorder.full_name}`
+          : undefined
+      }
+      footer={
+        <LoadingButton variant="primary" size="sm" onClick={onClose} className="w-full sm:w-auto">
+          Tutup
+        </LoadingButton>
+      }
+    >
+      {expense && (
+        <div className="space-y-4 text-xs">
           <div className="rounded-xl bg-slate-50 p-3.5">
             <p className="text-slate-500">Nominal Pengeluaran</p>
             <p className="mt-0.5 text-lg font-bold text-red-700 tabular-nums">
@@ -118,17 +125,7 @@ export function ExpenseDetailModal({ expense, onClose }: ExpenseDetailModalProps
             </div>
           )}
         </div>
-
-        <div className="mt-5 flex justify-end border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-          >
-            Tutup
-          </button>
-        </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 }

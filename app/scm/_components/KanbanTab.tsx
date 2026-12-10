@@ -1,9 +1,13 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRight, Eye, GripVertical, X } from "lucide-react";
+import { ArrowRight, Eye, GripVertical } from "lucide-react";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { KanbanSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { ScmOrder, useUpdateOrderStatusMutation } from "@/lib/api/scm";
@@ -13,7 +17,6 @@ import {
   AdvanceTargetStatus,
   extractErrorMessage,
   getNextAllowedStatus,
-  TableLoadingState,
 } from "./utils";
 
 const KANBAN_COLUMNS: OrderStatus[] = [
@@ -27,6 +30,9 @@ const KANBAN_COLUMNS: OrderStatus[] = [
 interface KanbanTabProps {
   orders: ScmOrder[];
   isLoading: boolean;
+  isError?: boolean;
+  isFetching?: boolean;
+  onRetry?: () => void;
   canEditScm: boolean;
   onGoToBomPo?: (orderId: number) => void;
 }
@@ -36,10 +42,19 @@ interface PendingTransition {
   targetStatus: AdvanceTargetStatus;
 }
 
-export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: KanbanTabProps) {
+export function KanbanTab({
+  orders,
+  isLoading,
+  isError = false,
+  isFetching = false,
+  onRetry,
+  canEditScm,
+  onGoToBomPo,
+}: KanbanTabProps) {
   const { showToast } = useToast();
   const updateStatusMutation = useUpdateOrderStatusMutation();
 
+  const [advancingOrderId, setAdvancingOrderId] = useState<number | null>(null);
   const [draggedOrderId, setDraggedOrderId] = useState<number | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<OrderStatus | null>(null);
 
@@ -320,7 +335,18 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
   };
 
   if (isLoading) {
-    return <TableLoadingState rows={6} />;
+    return <KanbanSkeleton columns={5} cardsPerColumn={2} />;
+  }
+
+  if (isError) {
+    return (
+      <QueryErrorState
+        title="Gagal memuat papan produksi"
+        message="Tidak dapat mengambil daftar pesanan SCM dari server."
+        onRetry={onRetry}
+        retrying={isFetching}
+      />
+    );
   }
 
   return (
@@ -382,15 +408,21 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
                   ) : (
                     canEditScm &&
                     !blockedByPo && (
-                      <button
+                      <LoadingButton
                         type="button"
+                        size="sm"
+                        variant="primary"
+                        loading={updateStatusMutation.isPending && advancingOrderId === order.order_id}
+                        loadingText="Memproses..."
                         disabled={updateStatusMutation.isPending}
-                        onClick={() => advanceOrderStatus(order)}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-900 px-2.5 py-1.5 font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                        onClick={() => {
+                          setAdvancingOrderId(order.order_id);
+                          advanceOrderStatus(order);
+                        }}
                       >
-                        Mulai Produksi
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
+                        <span>Mulai Produksi</span>
+                        <ArrowRight className="ml-1 inline h-3.5 w-3.5" />
+                      </LoadingButton>
                     )
                   )}
                 </div>
@@ -400,7 +432,7 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-5">
+      <div className="scrollbar-thin flex snap-x gap-4 overflow-x-auto pb-2 lg:grid lg:grid-cols-5 lg:overflow-visible">
         {KANBAN_COLUMNS.map((colStatus) => {
           const colOrders = orders.filter((o) => o.order_status === colStatus);
           const isOver = dragOverStatus === colStatus && draggedOrder !== null;
@@ -430,7 +462,7 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
                 if (dragOverStatus === colStatus) setDragOverStatus(null);
               }}
               onDrop={(e) => handleColumnDrop(e, colStatus)}
-              className={`flex min-h-[260px] flex-col rounded-xl border p-3 transition-colors ${columnHighlight}`}
+              className={`flex min-h-[260px] min-w-[260px] shrink-0 snap-start flex-col rounded-xl border p-3 transition-colors lg:min-w-0 ${columnHighlight}`}
             >
               <div className="mb-3 flex items-center justify-between px-1">
                 <StatusBadge status={colStatus} />
@@ -508,15 +540,24 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
                         </p>
                       )}
                       {canEditScm && (
-                        <button
+                        <LoadingButton
                           type="button"
+                          size="sm"
+                          variant="primary"
+                          loading={
+                            updateStatusMutation.isPending && advancingOrderId === order.order_id
+                          }
+                          loadingText="Memproses..."
                           disabled={updateStatusMutation.isPending}
-                          onClick={() => advanceOrderStatus(order)}
-                          className="mt-3 flex w-full items-center justify-center gap-1 rounded-lg bg-emerald-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                          onClick={() => {
+                            setAdvancingOrderId(order.order_id);
+                            advanceOrderStatus(order);
+                          }}
+                          className="mt-3 w-full py-2"
                         >
-                          {colStatus === "Dikirim" ? "Selesaikan Order" : "Tahap Berikutnya"}
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
+                          <span>{colStatus === "Dikirim" ? "Selesaikan Order" : "Tahap Berikutnya"}</span>
+                          <ArrowRight className="ml-1 inline h-3.5 w-3.5" />
+                        </LoadingButton>
                       )}
                     </div>
                   ))
@@ -554,32 +595,42 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
       </div>
 
       {/* Modal Detail Order Selesai */}
-      {detailOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base font-bold text-slate-900">{detailOrder.order_number}</h2>
-                  <StatusBadge status={detailOrder.order_status} />
-                  <StatusBadge status={detailOrder.customer.customer_type} />
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {detailOrder.customer.customer_name} •{" "}
-                  {detailOrder.order_channel === "PO_Besar" ? "PO Besar (B2B)" : "Online (B2C)"} •{" "}
-                  {formatDateTime(detailOrder.order_date)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailOrder(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
+      <Modal
+        open={detailOrder !== null}
+        onClose={() => setDetailOrder(null)}
+        size="xl"
+        title={
+          detailOrder ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{detailOrder.order_number}</span>
+              <StatusBadge status={detailOrder.order_status} />
+              <StatusBadge status={detailOrder.customer.customer_type} />
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-3">
+          ) : (
+            "Detail Order"
+          )
+        }
+        subtitle={
+          detailOrder
+            ? `${detailOrder.customer.customer_name} • ${
+                detailOrder.order_channel === "PO_Besar" ? "PO Besar (B2B)" : "Online (B2C)"
+              } • ${formatDateTime(detailOrder.order_date)}`
+            : undefined
+        }
+        footer={
+          <LoadingButton
+            variant="primary"
+            size="sm"
+            onClick={() => setDetailOrder(null)}
+            className="w-full sm:w-auto"
+          >
+            Tutup
+          </LoadingButton>
+        }
+      >
+        {detailOrder && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-3">
               <div>
                 <p className="text-slate-500">Total Pesanan</p>
                 <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
@@ -612,7 +663,7 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
               </div>
             </div>
 
-            <div className="mt-4">
+            <div>
               <h3 className="text-sm font-bold text-slate-900">
                 Daftar Produk ({detailOrder.items.length})
               </h3>
@@ -633,130 +684,116 @@ export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: Kanban
                 ))}
               </div>
             </div>
-
-            <div className="mt-5 flex justify-end border-t border-slate-200 pt-4">
-              <button
-                type="button"
-                onClick={() => setDetailOrder(null)}
-                className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-              >
-                Tutup
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Modal Input Logistik Transisi Kanban */}
-      {pendingTransition && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Pindah ke {pendingTransition.targetStatus.replaceAll("_", " ")}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {pendingTransition.order.order_number} —{" "}
-                  {pendingTransition.order.customer.customer_name}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPendingTransition(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+      <Modal
+        open={pendingTransition !== null}
+        onClose={() => setPendingTransition(null)}
+        size="md"
+        preventClose={updateStatusMutation.isPending}
+        title={
+          pendingTransition
+            ? `Pindah ke ${pendingTransition.targetStatus.replaceAll("_", " ")}`
+            : ""
+        }
+        subtitle={
+          pendingTransition
+            ? `${pendingTransition.order.order_number} — ${pendingTransition.order.customer.customer_name}`
+            : undefined
+        }
+      >
+        {pendingTransition && (
+          <form onSubmit={handleConfirmModal} className="space-y-4">
+            {pendingTransition.targetStatus === "Karantina" && (
+              <FormField
+                label="Nomor Dokumen Karantina (Opsional)"
+                hint="Isi nomor surat karantina bila pengiriman antar-pulau / memerlukan izin."
               >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmModal} className="mt-4 space-y-4">
-              {pendingTransition.targetStatus === "Karantina" && (
-                <FormField
-                  label="Nomor Dokumen Karantina (Opsional)"
-                  hint="Isi nomor surat karantina bila pengiriman antar-pulau / memerlukan izin."
-                >
-                  <input
-                    type="text"
-                    value={transQuarantineDoc}
-                    onChange={(e) => setTransQuarantineDoc(e.target.value)}
-                    placeholder="Contoh: KRN-2026-11-021"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </FormField>
-              )}
-
-              {pendingTransition.targetStatus === "Siap_Kirim" && (
-                <FormField
-                  label="Ongkos Kirim (Rp)"
-                  required
-                  hint={
-                    pendingTransition.order.order_channel === "PO_Besar"
-                      ? "Invoice Pelunasan (sisa 50% + ongkir) akan diterbitkan otomatis di Finance."
-                      : "Biaya pengiriman untuk pesanan B2C."
-                  }
-                >
-                  <input
-                    type="number"
-                    min={0}
-                    value={transShippingCost}
-                    onChange={(e) => setTransShippingCost(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
-                    required
-                  />
-                </FormField>
-              )}
-
-              {pendingTransition.targetStatus === "Dikirim" && (
-                <FormField label="Nomor Resi Pengiriman" required>
-                  <input
-                    type="text"
-                    value={transTrackingNumber}
-                    onChange={(e) => setTransTrackingNumber(e.target.value)}
-                    placeholder="Contoh: JNE-CARGO-991022"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    required
-                  />
-                </FormField>
-              )}
-
-              <FormField label="Catatan Tahap (Opsional)">
                 <input
                   type="text"
-                  value={transNote}
-                  onChange={(e) => setTransNote(e.target.value)}
-                  placeholder="Contoh: Barang sudah dikemas rapi"
+                  value={transQuarantineDoc}
+                  onChange={(e) => setTransQuarantineDoc(e.target.value)}
+                  placeholder="Contoh: KRN-2026-11-021"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </FormField>
+            )}
 
-              {modalError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {modalError}
-                </div>
-              )}
+            {pendingTransition.targetStatus === "Siap_Kirim" && (
+              <FormField
+                label="Ongkos Kirim (Rp)"
+                required
+                hint={
+                  pendingTransition.order.order_channel === "PO_Besar"
+                    ? "Invoice Pelunasan (sisa 50% + ongkir) akan diterbitkan otomatis di Finance."
+                    : "Biaya pengiriman untuk pesanan B2C."
+                }
+              >
+                <input
+                  type="number"
+                  min={0}
+                  value={transShippingCost}
+                  onChange={(e) => setTransShippingCost(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                  required
+                />
+              </FormField>
+            )}
 
-              <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setPendingTransition(null)}
-                  disabled={updateStatusMutation.isPending}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={updateStatusMutation.isPending}
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  {updateStatusMutation.isPending ? "Menyimpan..." : "Simpan & Pindahkan"}
-                </button>
+            {pendingTransition.targetStatus === "Dikirim" && (
+              <FormField label="Nomor Resi Pengiriman" required>
+                <input
+                  type="text"
+                  value={transTrackingNumber}
+                  onChange={(e) => setTransTrackingNumber(e.target.value)}
+                  placeholder="Contoh: JNE-CARGO-991022"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  required
+                />
+              </FormField>
+            )}
+
+            <FormField label="Catatan Tahap (Opsional)">
+              <input
+                type="text"
+                value={transNote}
+                onChange={(e) => setTransNote(e.target.value)}
+                placeholder="Contoh: Barang sudah dikemas rapi"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </FormField>
+
+            {modalError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {modalError}
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+              <LoadingButton
+                variant="secondary"
+                onClick={() => setPendingTransition(null)}
+                disabled={updateStatusMutation.isPending}
+                className="w-full sm:w-auto"
+              >
+                Batal
+              </LoadingButton>
+              <LoadingButton
+                type="submit"
+                variant="primary"
+                loading={updateStatusMutation.isPending}
+                loadingText="Memproses..."
+                className="w-full sm:w-auto"
+              >
+                Simpan &amp; Pindahkan
+              </LoadingButton>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

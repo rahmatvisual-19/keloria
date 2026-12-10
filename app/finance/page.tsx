@@ -17,7 +17,10 @@ import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import {
   FinanceExpenseItem,
@@ -38,7 +41,6 @@ import { MonthlyReportTab } from "./_components/MonthlyReportTab";
 import {
   extractErrorMessage,
   formatExpenseCategoryLabel,
-  TableLoadingState,
 } from "./_components/utils";
 import { VerifyPaymentModal } from "./_components/VerifyPaymentModal";
 import { VerifyPoPaymentModal } from "./_components/VerifyPoPaymentModal";
@@ -101,6 +103,10 @@ export default function FinancePage() {
 
   const invoices = useMemo(() => invoicesQuery.data?.items ?? [], [invoicesQuery.data]);
   const expenses = useMemo(() => expensesQuery.data?.items ?? [], [expensesQuery.data]);
+  const unpaidInvoicesCount = useMemo(
+    () => invoices.filter((i) => i.payment_status !== "Lunas" && i.order.order_status !== "Dibatalkan").length,
+    [invoices],
+  );
 
   const handleConfirmDeleteExpense = async () => {
     if (!deleteExpenseTarget) return;
@@ -382,40 +388,28 @@ export default function FinancePage() {
       )}
 
       {/* Tabs Modul Finance */}
-      <div className="mb-5 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        {(
-          [
-            { id: "invoices", label: "Invoice & Verifikasi" },
-            {
-              id: "expenses",
-              label:
-                pendingPos.length > 0
-                  ? `Biaya (Expenses) (${pendingPos.length} PO Menunggu)`
-                  : "Biaya (Expenses)",
-            },
-            { id: "cashflow", label: "Arus Kas & Piutang" },
-            { id: "report", label: "Laporan Bulanan (Owner & Manager)" },
-          ] as { id: FinanceTab; label: string }[]
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-              activeTab === tab.id
-                ? "bg-emerald-900 text-white"
-                : "bg-white text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        activeId={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: "invoices", label: "Invoice & Verifikasi", badgeCount: unpaidInvoicesCount },
+          { id: "expenses", label: "Biaya (Expenses)", badgeCount: pendingPos.length },
+          { id: "cashflow", label: "Arus Kas & Piutang" },
+          { id: "report", label: "Laporan Bulanan (Owner & Manager)" },
+        ]}
+      />
 
       {/* TAB 1: INVOICE & VERIFIKASI */}
       {activeTab === "invoices" &&
         (invoicesQuery.isLoading ? (
-          <TableLoadingState rows={6} />
+          <TableSkeleton rows={6} columns={6} showToolbar />
+        ) : invoicesQuery.isError ? (
+          <QueryErrorState
+            title="Gagal memuat daftar invoice"
+            message="Tidak dapat mengambil data invoice dari server."
+            onRetry={() => void invoicesQuery.refetch()}
+            retrying={invoicesQuery.isFetching}
+          />
         ) : (
           <DataTable
             data={invoices}
@@ -511,7 +505,14 @@ export default function FinancePage() {
           )}
 
           {expensesQuery.isLoading ? (
-            <TableLoadingState rows={6} />
+            <TableSkeleton rows={6} columns={5} showToolbar />
+          ) : expensesQuery.isError ? (
+            <QueryErrorState
+              title="Gagal memuat catatan biaya"
+              message="Tidak dapat mengambil daftar biaya operasional dari server."
+              onRetry={() => void expensesQuery.refetch()}
+              retrying={expensesQuery.isFetching}
+            />
           ) : (
             <DataTable
               data={expenses}

@@ -2,16 +2,33 @@
 
 import React from "react";
 import { Clock } from "lucide-react";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { CardGridSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useCashflowQuery } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
-import { TableLoadingState } from "./utils";
 
 export function CashflowTab() {
   const cashflowQuery = useCashflowQuery(true);
 
   if (cashflowQuery.isLoading) {
-    return <TableLoadingState rows={5} />;
+    return (
+      <div className="space-y-5">
+        <CardGridSkeleton count={3} columns={3} />
+        <TableSkeleton rows={4} columns={4} />
+      </div>
+    );
+  }
+
+  if (cashflowQuery.isError) {
+    return (
+      <QueryErrorState
+        title="Gagal memuat arus kas & piutang"
+        message="Tidak dapat mengambil ringkasan arus kas dan daftar piutang dari server."
+        onRetry={() => void cashflowQuery.refetch()}
+        retrying={cashflowQuery.isFetching}
+      />
+    );
   }
 
   const summary = cashflowQuery.data?.summary;

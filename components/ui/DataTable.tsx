@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { EmptyState } from "./EmptyState";
+import { QueryErrorState } from "./QueryErrorState";
+import { TableSkeleton } from "./Skeleton";
 
 export interface ColumnDef<T> {
   key: string;
@@ -21,6 +23,10 @@ interface DataTableProps<T> {
   pageSize?: number;
   emptyTitle?: string;
   emptyDescription?: string;
+  loading?: boolean;
+  error?: string | boolean | null;
+  onRetry?: () => void;
+  retrying?: boolean;
 }
 
 export function DataTable<T>({
@@ -33,6 +39,10 @@ export function DataTable<T>({
   pageSize = 10,
   emptyTitle = "Belum ada data",
   emptyDescription = "Data akan muncul di sini setelah ditambahkan.",
+  loading = false,
+  error = null,
+  onRetry,
+  retrying = false,
 }: DataTableProps<T>) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -63,27 +73,52 @@ export function DataTable<T>({
                   setPage(1);
                 }}
                 placeholder={searchPlaceholder}
-                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/15"
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/15"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setPage(1);
+                  }}
+                  aria-label="Bersihkan pencarian"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
           {filters && <div className="flex flex-wrap items-center gap-2">{filters}</div>}
         </div>
       )}
 
-      {pagedRows.length === 0 ? (
+      {loading ? (
+        <div className="p-3 sm:p-4">
+          <TableSkeleton rows={Math.min(pageSize, 5)} columns={Math.max(columns.length, 3)} />
+        </div>
+      ) : error ? (
+        <div className="p-4 sm:p-6">
+          <QueryErrorState
+            message={typeof error === "string" ? error : undefined}
+            onRetry={onRetry}
+            retrying={retrying}
+          />
+        </div>
+      ) : pagedRows.length === 0 ? (
         <div className="p-6">
           <EmptyState title={emptyTitle} description={emptyDescription} />
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="scrollbar-thin overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+              <tr className="border-b border-slate-200 bg-slate-50/90 text-xs font-semibold text-slate-600">
                 {columns.map((col) => (
                   <th
                     key={col.key}
-                    className={`px-4 py-3 whitespace-nowrap ${
+                    className={`px-3 py-2.5 whitespace-nowrap sm:px-4 sm:py-3 ${
                       col.align === "right"
                         ? "text-right"
                         : col.align === "center"
@@ -102,7 +137,7 @@ export function DataTable<T>({
                   {columns.map((col) => (
                     <td
                       key={col.key}
-                      className={`px-4 py-3 text-slate-700 ${
+                      className={`px-3 py-2.5 text-slate-700 sm:px-4 sm:py-3 ${
                         col.align === "right"
                           ? "text-right tabular-nums"
                           : col.align === "center"
@@ -120,33 +155,37 @@ export function DataTable<T>({
         </div>
       )}
 
-      <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/50 px-4 py-2.5 text-xs text-slate-600">
-        <span>
-          Menampilkan {filtered.length === 0 ? 0 : startIdx + 1}–
-          {Math.min(startIdx + pageSize, filtered.length)} dari {filtered.length} data
-        </span>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage <= 1}
-            className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
-          <span className="px-2 font-medium">
-            Hal {currentPage} / {totalPages}
+      {!loading && !error && (
+        <div className="flex flex-col items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/50 px-4 py-2.5 text-xs text-slate-600 sm:flex-row">
+          <span>
+            Menampilkan {filtered.length === 0 ? 0 : startIdx + 1}–
+            {Math.min(startIdx + pageSize, filtered.length)} dari {filtered.length} data
           </span>
-          <button
-            type="button"
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage >= totalPages}
-            className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={currentPage <= 1}
+              aria-label="Halaman sebelumnya"
+              className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="px-2 font-medium tabular-nums">
+              Hal {currentPage} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={currentPage >= totalPages}
+              aria-label="Halaman berikutnya"
+              className="inline-flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

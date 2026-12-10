@@ -12,9 +12,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { CardGridSkeleton, Skeleton } from "@/components/ui/Skeleton";
 import { useSalesDashboardQuery } from "@/lib/api/sales";
 import { formatRupiah } from "@/lib/client/format";
-import { TableLoadingState } from "./utils";
 
 interface SalesDashboardTabProps {
   isOwner: boolean;
@@ -47,7 +48,26 @@ export function SalesDashboardTab({ isOwner }: SalesDashboardTabProps) {
   }
 
   if (dashboardQuery.isLoading) {
-    return <TableLoadingState rows={4} />;
+    return (
+      <div className="space-y-5">
+        <CardGridSkeleton count={4} columns={4} />
+        <div className="rounded-xl border border-slate-200 bg-white p-6">
+          <Skeleton className="mb-4 h-5 w-56" />
+          <Skeleton className="h-64 w-full sm:h-80" />
+        </div>
+      </div>
+    );
+  }
+
+  if (dashboardQuery.isError) {
+    return (
+      <QueryErrorState
+        title="Gagal memuat dasbor penjualan"
+        message="Tidak dapat mengambil ringkasan omzet B2B vs B2C dari server."
+        onRetry={() => void dashboardQuery.refetch()}
+        retrying={dashboardQuery.isFetching}
+      />
+    );
   }
 
   const summary = dashboardQuery.data?.summary;
@@ -82,7 +102,7 @@ export function SalesDashboardTab({ isOwner }: SalesDashboardTabProps) {
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
         <h3 className="mb-4 text-base font-bold text-slate-900">
           Grafik Omzet Bulanan B2B vs B2C
         </h3>
@@ -92,7 +112,7 @@ export function SalesDashboardTab({ isOwner }: SalesDashboardTabProps) {
             grafik.
           </p>
         ) : (
-          <div className="h-80 w-full">
+          <div className="h-64 w-full sm:h-80">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
