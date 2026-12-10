@@ -29,6 +29,7 @@ import {
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { openProtectedDocument } from "@/lib/client/http";
 import { CashflowTab } from "./_components/CashflowTab";
+import { ExpenseDetailModal } from "./_components/ExpenseDetailModal";
 import { ExpenseFormModal } from "./_components/ExpenseFormModal";
 import { InvoiceDetailModal } from "./_components/InvoiceDetailModal";
 import { MonthlyReportTab } from "./_components/MonthlyReportTab";
@@ -66,6 +67,7 @@ export default function FinancePage() {
   const [detailInvoice, setDetailInvoice] = useState<FinanceInvoiceItem | null>(null);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<FinanceExpenseItem | null>(null);
+  const [detailExpense, setDetailExpense] = useState<FinanceExpenseItem | null>(null);
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<FinanceExpenseItem | null>(null);
 
   // Queries
@@ -260,14 +262,25 @@ export default function FinancePage() {
     {
       key: "desc",
       header: "Keterangan",
-      render: (e) => (
-        <div>
-          <p className="font-medium text-slate-900">{e.description}</p>
-          {e.purchase_order && (
-            <p className="text-xs text-slate-500">Ref PO: {e.purchase_order.po_number}</p>
-          )}
-        </div>
-      ),
+      render: (e) => <p className="font-medium text-slate-900">{e.description}</p>,
+    },
+    {
+      key: "po_ref",
+      header: "Rujukan PO & Order B2B",
+      render: (e) =>
+        e.purchase_order ? (
+          <div className="text-xs">
+            <p className="font-semibold text-slate-900">{e.purchase_order.po_number}</p>
+            <p className="text-[11px] text-emerald-800">
+              Order: {e.purchase_order.order.order_number}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {e.purchase_order.order.customer.customer_name}
+            </p>
+          </div>
+        ) : (
+          <span className="text-xs text-slate-400">—</span>
+        ),
     },
     {
       key: "by",
@@ -287,7 +300,28 @@ export default function FinancePage() {
       header: "Aksi",
       align: "center",
       render: (e) => {
-        const items: ActionMenuItem[] = [];
+        const isScmReadOnly = e.category === "Pembelian_Supplier" || e.po_id !== null;
+        if (isScmReadOnly) {
+          return (
+            <button
+              type="button"
+              onClick={() => setDetailExpense(e)}
+              aria-label={`Lihat detail biaya #${e.expense_id}`}
+              title="Lihat detail biaya"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-50"
+            >
+              <Eye className="h-4 w-4" />
+            </button>
+          );
+        }
+
+        const items: ActionMenuItem[] = [
+          {
+            label: "Lihat Detail",
+            icon: <Eye className="h-3.5 w-3.5" />,
+            onClick: () => setDetailExpense(e),
+          },
+        ];
         if (canEditFinance) {
           items.push({
             label: "Edit Biaya",
@@ -298,7 +332,7 @@ export default function FinancePage() {
             },
           });
         }
-        if (canDeleteFinance && e.po_id === null) {
+        if (canDeleteFinance) {
           items.push({
             label: "Hapus Biaya",
             icon: <Trash2 className="h-3.5 w-3.5" />,
@@ -306,11 +340,7 @@ export default function FinancePage() {
             onClick: () => setDeleteExpenseTarget(e),
           });
         }
-        return items.length > 0 ? (
-          <ActionMenu items={items} ariaLabel={`Aksi biaya #${e.expense_id}`} />
-        ) : (
-          <span className="text-xs text-slate-400">-</span>
-        );
+        return <ActionMenu items={items} ariaLabel={`Aksi biaya #${e.expense_id}`} />;
       },
     },
   ];
@@ -422,9 +452,9 @@ export default function FinancePage() {
             data={expenses}
             columns={expenseColumns}
             rowKey={(e) => e.expense_id}
-            searchPlaceholder="Cari keterangan, kategori, atau nomor PO..."
+            searchPlaceholder="Cari keterangan, kategori, nomor PO, atau order B2B..."
             searchKeys={(e) =>
-              `${e.description} ${formatExpenseCategoryLabel(e.category)} ${e.purchase_order?.po_number ?? ""}`
+              `${e.description} ${formatExpenseCategoryLabel(e.category)} ${e.purchase_order?.po_number ?? ""} ${e.purchase_order?.order.order_number ?? ""} ${e.purchase_order?.order.customer.customer_name ?? ""}`
             }
             emptyTitle="Belum ada catatan biaya"
             emptyDescription="Catat pengeluaran operasional atau terima PO supplier dari modul SCM."
@@ -489,6 +519,11 @@ export default function FinancePage() {
       <VerifyPaymentModal
         invoice={verifyingInvoice}
         onClose={() => setVerifyingInvoice(null)}
+      />
+
+      <ExpenseDetailModal
+        expense={detailExpense}
+        onClose={() => setDetailExpense(null)}
       />
 
       <ExpenseFormModal

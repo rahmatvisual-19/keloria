@@ -337,7 +337,20 @@ export async function listExpensesService(query: ListExpensesQuery) {
       where,
       include: {
         recorder: { select: { user_id: true, full_name: true } },
-        purchase_order: { select: { po_id: true, po_number: true } },
+        purchase_order: {
+          select: {
+            po_id: true,
+            po_number: true,
+            supplier: { select: { supplier_name: true } },
+            order: {
+              select: {
+                order_id: true,
+                order_number: true,
+                customer: { select: { customer_name: true } },
+              },
+            },
+          },
+        },
       },
       orderBy: { expense_date: "desc" },
       skip,
@@ -362,12 +375,19 @@ export async function createExpenseService(
   actorUserId: number,
   actor?: FinanceActor,
 ) {
+  const category = normalizeExpenseCategory(input.category);
+  if (category === "Pembelian_Supplier" && !input.po_id) {
+    throw new BadRequestError(
+      "Kategori Pembelian Supplier bersifat read-only dan hanya dibuat otomatis dari penerimaan PO di modul SCM.",
+    );
+  }
+
   const saved = await prisma.expense.create({
     data: {
       po_id: input.po_id ?? null,
       recorded_by: actorUserId,
       expense_date: input.expense_date ? new Date(input.expense_date) : new Date(),
-      category: normalizeExpenseCategory(input.category),
+      category,
       description: input.description,
       amount: toDecimalString(input.amount),
     },
@@ -391,13 +411,25 @@ export async function updateExpenseService(
   const existing = await prisma.expense.findUnique({ where: { expense_id: expenseId } });
   if (!existing) throw new NotFoundError("Data biaya tidak ditemukan.");
 
+  if (existing.category === "Pembelian_Supplier" || existing.po_id !== null) {
+    throw new BadRequestError(
+      "Biaya kategori Pembelian Supplier bersifat read-only karena berasal dari PO modul SCM.",
+    );
+  }
+
+  const nextCategory =
+    input.category !== undefined ? normalizeExpenseCategory(input.category) : undefined;
+  if (nextCategory === "Pembelian_Supplier") {
+    throw new BadRequestError(
+      "Kategori tidak dapat diubah ke Pembelian Supplier secara manual.",
+    );
+  }
+
   const saved = await prisma.expense.update({
     where: { expense_id: expenseId },
     data: {
       ...(input.expense_date !== undefined ? { expense_date: new Date(input.expense_date) } : {}),
-      ...(input.category !== undefined
-        ? { category: normalizeExpenseCategory(input.category) }
-        : {}),
+      ...(nextCategory !== undefined ? { category: nextCategory } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.amount !== undefined ? { amount: toDecimalString(input.amount) } : {}),
     },
@@ -417,7 +449,7 @@ export async function deleteExpenseService(expenseId: number, actor?: FinanceAct
   const existing = await prisma.expense.findUnique({ where: { expense_id: expenseId } });
   if (!existing) throw new NotFoundError("Data biaya tidak ditemukan.");
 
-  if (existing.po_id !== null) {
+  if (existing.category === "Pembelian_Supplier" || existing.po_id !== null) {
     throw new BadRequestError(
       "Biaya pembelian supplier otomatis dari PO tidak dapat dihapus secara manual.",
     );
