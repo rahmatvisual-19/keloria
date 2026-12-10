@@ -362,48 +362,66 @@ function CreateOrderModalBody({
               </button>
             </div>
             <div className="space-y-2">
-              {draftItems.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <SearchableSelect
-                      ariaLabel={`Pilih produk baris ${idx + 1}`}
-                      options={productOptions}
-                      value={item.product_id}
-                      onChange={(pid) =>
-                        setDraftItems((prev) =>
-                          prev.map((row, i) => (i === idx ? { ...row, product_id: pid } : row)),
-                        )
-                      }
-                      placeholder="Pilih produk..."
-                      searchPlaceholder="Cari SKU, nama produk, varian, atau kategori..."
-                      emptyText="Produk tidak ditemukan."
-                    />
+              {draftItems.map((item, idx) => {
+                const selectedProd = activeProducts.find((p) => p.product_id === item.product_id);
+                const isStockInsufficient =
+                  channel === "Online" &&
+                  selectedProd !== undefined &&
+                  item.qty > selectedProd.stock_online;
+
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <SearchableSelect
+                          ariaLabel={`Pilih produk baris ${idx + 1}`}
+                          options={productOptions}
+                          value={item.product_id}
+                          onChange={(pid) =>
+                            setDraftItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, product_id: pid } : row)),
+                            )
+                          }
+                          placeholder="Pilih produk..."
+                          searchPlaceholder="Cari SKU, nama produk, varian, atau kategori..."
+                          emptyText="Produk tidak ditemukan."
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        aria-label={`Jumlah produk baris ${idx + 1}`}
+                        value={item.qty}
+                        onChange={(e) => {
+                          const qty = Math.max(1, Number(e.target.value) || 1);
+                          setDraftItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, qty } : row)),
+                          );
+                        }}
+                        className={`w-24 shrink-0 rounded-lg border px-3 py-2 text-right text-sm tabular-nums ${
+                          isStockInsufficient ? "border-amber-400 bg-amber-50/40" : "border-slate-300"
+                        }`}
+                      />
+                      {draftItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftItems((prev) => prev.filter((_, i) => i !== idx))}
+                          className="shrink-0 rounded-lg p-2 text-red-600 hover:bg-red-50"
+                          aria-label="Hapus baris"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                    {isStockInsufficient && selectedProd && (
+                      <p className="text-[11px] font-medium text-amber-700">
+                        Stok online {selectedProd.sku_code} tidak mencukupi (tersedia:{" "}
+                        {selectedProd.stock_online} {selectedProd.unit}, diminta: {item.qty}).
+                      </p>
+                    )}
                   </div>
-                  <input
-                    type="number"
-                    min={1}
-                    aria-label={`Jumlah produk baris ${idx + 1}`}
-                    value={item.qty}
-                    onChange={(e) => {
-                      const qty = Math.max(1, Number(e.target.value) || 1);
-                      setDraftItems((prev) =>
-                        prev.map((row, i) => (i === idx ? { ...row, qty } : row)),
-                      );
-                    }}
-                    className="w-24 shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-right text-sm tabular-nums"
-                  />
-                  {draftItems.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setDraftItems((prev) => prev.filter((_, i) => i !== idx))}
-                      className="shrink-0 rounded-lg p-2 text-red-600 hover:bg-red-50"
-                      aria-label="Hapus baris"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

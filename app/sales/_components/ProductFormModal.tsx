@@ -13,6 +13,16 @@ import {
 import { toDecimalString } from "@/lib/money";
 import { extractErrorMessage } from "./utils";
 
+const PRODUCT_CATEGORY_OPTIONS = [
+  "Tepung & Suplemen",
+  "Minuman Herbal",
+  "Makanan & Camilan",
+  "Perawatan & Minyak",
+  "Lainnya",
+];
+
+const PRODUCT_UNIT_OPTIONS = ["pcs", "box", "botol", "cup", "pack", "sachet", "kg", "gram"];
+
 interface ProductFormModalProps {
   open: boolean;
   editingProduct: SalesProduct | null;
@@ -56,6 +66,13 @@ function ProductFormModalBody({
   const [prodError, setProdError] = useState<string | null>(null);
 
   const isSaving = createProductMutation.isPending || updateProductMutation.isPending;
+
+  const categoryOptions = PRODUCT_CATEGORY_OPTIONS.includes(prodCategory)
+    ? PRODUCT_CATEGORY_OPTIONS
+    : [prodCategory, ...PRODUCT_CATEGORY_OPTIONS];
+  const unitOptions = PRODUCT_UNIT_OPTIONS.includes(prodUnit)
+    ? PRODUCT_UNIT_OPTIONS
+    : [prodUnit, ...PRODUCT_UNIT_OPTIONS];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -158,22 +175,32 @@ function ProductFormModalBody({
               />
             </FormField>
             <FormField label="Kategori" required>
-              <input
-                type="text"
+              <select
                 value={prodCategory}
                 onChange={(e) => setProdCategory(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 required
-              />
+              >
+                {categoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </FormField>
             <FormField label="Satuan" required>
-              <input
-                type="text"
+              <select
                 value={prodUnit}
                 onChange={(e) => setProdUnit(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 required
-              />
+              >
+                {unitOptions.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
             </FormField>
           </div>
 

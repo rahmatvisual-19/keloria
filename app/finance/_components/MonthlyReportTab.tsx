@@ -2,9 +2,16 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Download, Lock } from "lucide-react";
+import { useToast } from "@/components/ui/Toast";
 import { useMonthlyReportQuery } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
-import { formatExpenseCategoryLabel, getCurrentMonthWib, TableLoadingState } from "./utils";
+import { openProtectedDocument } from "@/lib/client/http";
+import {
+  extractErrorMessage,
+  formatExpenseCategoryLabel,
+  getCurrentMonthWib,
+  TableLoadingState,
+} from "./utils";
 
 interface MonthlyReportTabProps {
   isManagerOrOwner: boolean;
@@ -94,28 +101,18 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
             />
             <a
-              href={
-                reportMonth
-                  ? `/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=pdf`
-                  : "#"
-              }
+              href={`/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=pdf`}
               target="_blank"
               rel="noopener noreferrer"
-              aria-disabled={!reportMonth}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5" />
               Unduh PDF
             </a>
             <a
-              href={
-                reportMonth
-                  ? `/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=excel`
-                  : "#"
-              }
+              href={`/api/v1/reports/financial?month=${encodeURIComponent(reportMonth)}&format=excel`}
               target="_blank"
               rel="noopener noreferrer"
-              aria-disabled={!reportMonth}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
             >
               <Download className="h-3.5 w-3.5" />

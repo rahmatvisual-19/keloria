@@ -171,10 +171,12 @@ export async function verifyInvoicePaymentService(
   proofFile?: File | null,
   actor?: FinanceActor,
 ) {
-  let storedProofPath: string | null = null;
-  if (proofFile && proofFile.size > 0) {
-    storedProofPath = await saveProofFile(proofFile);
+  if (!proofFile || proofFile.size === 0) {
+    throw new BadRequestError(
+      "Bukti pembayaran wajib diunggah (.jpg, .jpeg, .png, atau .pdf).",
+    );
   }
+  const storedProofPath = await saveProofFile(proofFile);
 
   let invoiceNumberForLog = `INV-${invoiceId}`;
   let orderNumberForLog = "";
@@ -189,6 +191,11 @@ export async function verifyInvoicePaymentService(
         },
       });
       if (!invoice) throw new NotFoundError("Invoice tidak ditemukan.");
+      if (invoice.order.order_status === "Dibatalkan") {
+        throw new BadRequestError(
+          "Pesanan untuk invoice ini sudah dibatalkan; pembayaran tidak dapat diverifikasi.",
+        );
+      }
 
       invoiceNumberForLog = invoice.invoice_number;
       orderNumberForLog = invoice.order.order_number;
@@ -438,7 +445,10 @@ export async function getCashflowAndReceivablesService() {
     prisma.expense.findMany({ select: { amount: true } }),
     prisma.payroll.findMany({ select: { net_amount: true } }),
     prisma.invoice.findMany({
-      where: { payment_status: { not: "Lunas" } },
+      where: {
+        payment_status: { not: "Lunas" },
+        order: { order_status: { not: "Dibatalkan" } },
+      },
       include: {
         order: {
           select: {
@@ -531,7 +541,10 @@ export async function getMonthlyFinancialReportService(
       orderBy: { payment_date: "asc" },
     }),
     prisma.invoice.findMany({
-      where: { payment_status: { not: "Lunas" } },
+      where: {
+        payment_status: { not: "Lunas" },
+        order: { order_status: { not: "Dibatalkan" } },
+      },
       include: { payments: { select: { amount_paid: true } } },
     }),
   ]);

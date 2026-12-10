@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRight, GripVertical, X } from "lucide-react";
+import { ArrowRight, Eye, GripVertical, X } from "lucide-react";
+import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { ScmOrder, useUpdateOrderStatusMutation } from "@/lib/api/scm";
-import { formatRupiah } from "@/lib/client/format";
+import { formatDate, formatDateTime, formatRupiah } from "@/lib/client/format";
 import { OrderStatus } from "@/lib/types/domain";
 import {
   AdvanceTargetStatus,
@@ -47,6 +48,7 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
   const [transTrackingNumber, setTransTrackingNumber] = useState("");
   const [transNote, setTransNote] = useState("");
   const [modalError, setModalError] = useState<string | null>(null);
+  const [detailOrder, setDetailOrder] = useState<ScmOrder | null>(null);
 
   const draggedOrder = useMemo(
     () => (draggedOrderId !== null ? orders.find((o) => o.order_id === draggedOrderId) ?? null : null),
@@ -56,6 +58,100 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
   const dpReadyOrders = useMemo(
     () => orders.filter((o) => o.order_status === "DP_Lunas"),
     [orders],
+  );
+  const completedOrders = useMemo(
+    () =>
+      orders
+        .filter((o) => o.order_status === "Selesai")
+        .sort((a, b) => {
+          const dateDiff = new Date(b.order_date).getTime() - new Date(a.order_date).getTime();
+          return dateDiff !== 0 ? dateDiff : b.order_id - a.order_id;
+        }),
+    [orders],
+  );
+
+  const completedOrderColumns: ColumnDef<ScmOrder>[] = useMemo(
+    () => [
+      {
+        key: "order_number",
+        header: "No. Order",
+        render: (o) => (
+          <div>
+            <p className="font-semibold text-slate-900">{o.order_number}</p>
+            <p className="text-xs text-slate-500">{formatDate(o.order_date)}</p>
+          </div>
+        ),
+      },
+      {
+        key: "customer",
+        header: "Pelanggan",
+        render: (o) => (
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-slate-900">{o.customer.customer_name}</span>
+            <StatusBadge status={o.customer.customer_type} />
+          </div>
+        ),
+      },
+      {
+        key: "items",
+        header: "Item Produk",
+        render: (o) => (
+          <span className="text-xs text-slate-600">
+            {o.items.map((i) => `${i.qty}x ${i.sku_code}`).join(", ")}
+          </span>
+        ),
+      },
+      {
+        key: "logistics",
+        header: "Logistik",
+        render: (o) => (
+          <div className="text-xs text-slate-600">
+            <p>Resi: {o.tracking_number ?? "—"}</p>
+            {o.quarantine_doc_number && (
+              <p className="text-[11px] text-slate-500">Karantina: {o.quarantine_doc_number}</p>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "total",
+        header: "Total",
+        align: "right",
+        render: (o) => (
+          <div className="text-right">
+            <p className="font-semibold text-slate-900 tabular-nums">
+              {formatRupiah(o.total_amount)}
+            </p>
+            {Number(o.shipping_cost) > 0 && (
+              <p className="text-[11px] text-slate-500 tabular-nums">
+                Ongkir: {formatRupiah(o.shipping_cost)}
+              </p>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "status",
+        header: "Status",
+        render: (o) => <StatusBadge status={o.order_status} />,
+      },
+      {
+        key: "actions",
+        header: "Aksi",
+        align: "center",
+        render: (o) => (
+          <button
+            type="button"
+            onClick={() => setDetailOrder(o)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Detail
+          </button>
+        ),
+      },
+    ],
+    [],
   );
 
   const executeStatusUpdate = async (
@@ -385,6 +481,126 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
           );
         })}
       </div>
+
+      {/* Arsip Order Selesai di SCM (Tabel List dengan Pagination, Terbaru -> Terlama) */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Order Selesai ({completedOrders.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Daftar pesanan yang telah selesai dikirim (diurutkan dari terbaru ke terlama)
+            </p>
+          </div>
+        </div>
+        <DataTable
+          data={completedOrders}
+          columns={completedOrderColumns}
+          rowKey={(o) => o.order_id}
+          pageSize={10}
+          searchPlaceholder="Cari nomor order, pelanggan, atau nomor resi..."
+          searchKeys={(o) =>
+            `${o.order_number} ${o.customer.customer_name} ${o.tracking_number ?? ""} ${o.quarantine_doc_number ?? ""}`
+          }
+          emptyTitle="Belum ada order selesai"
+          emptyDescription="Pesanan yang sudah selesai dikirim akan muncul di daftar ini."
+        />
+      </div>
+
+      {/* Modal Detail Order Selesai */}
+      {detailOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-slate-900">{detailOrder.order_number}</h2>
+                  <StatusBadge status={detailOrder.order_status} />
+                  <StatusBadge status={detailOrder.customer.customer_type} />
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  {detailOrder.customer.customer_name} •{" "}
+                  {detailOrder.order_channel === "PO_Besar" ? "PO Besar (B2B)" : "Online (B2C)"} •{" "}
+                  {formatDateTime(detailOrder.order_date)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailOrder(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-3">
+              <div>
+                <p className="text-slate-500">Total Pesanan</p>
+                <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
+                  {formatRupiah(detailOrder.total_amount)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Ongkos Kirim</p>
+                <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
+                  {formatRupiah(detailOrder.shipping_cost)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Pelunasan</p>
+                <p className="mt-0.5 text-sm font-bold text-emerald-800">
+                  {detailOrder.settlement_paid ? "Lunas" : "Belum Lunas"}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">No. Resi</p>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {detailOrder.tracking_number ?? "—"}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-slate-500">No. Dokumen Karantina</p>
+                <p className="mt-0.5 font-semibold text-slate-800">
+                  {detailOrder.quarantine_doc_number ?? "—"}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <h3 className="text-sm font-bold text-slate-900">
+                Daftar Produk ({detailOrder.items.length})
+              </h3>
+              <div className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">
+                {detailOrder.items.map((item) => (
+                  <div
+                    key={item.order_item_id}
+                    className="flex items-center justify-between gap-3 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">{item.product_name}</p>
+                      <p className="text-[11px] text-slate-500">SKU: {item.sku_code}</p>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-800 tabular-nums">
+                      {item.qty} unit
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setDetailOrder(null)}
+                className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Input Logistik Transisi Kanban */}
       {pendingTransition && (
