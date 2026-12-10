@@ -9,8 +9,11 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { EmployeeFormModal, EmployeeFormValues } from "@/components/ui/EmployeeFormModal";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { CardGridSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import {
   ApiEmployeeRow,
@@ -406,30 +409,14 @@ export default function HrPage() {
         }
       />
 
-      <div className="mb-5 flex gap-2 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab("employees")}
-          className={`rounded-lg px-3.5 py-2 text-sm font-medium ${
-            activeTab === "employees"
-              ? "bg-emerald-900 text-white"
-              : "bg-white text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          Data Pegawai &amp; PKL
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("payroll")}
-          className={`rounded-lg px-3.5 py-2 text-sm font-medium ${
-            activeTab === "payroll"
-              ? "bg-emerald-900 text-white"
-              : "bg-white text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          Penggajian &amp; Kasbon
-        </button>
-      </div>
+      <Tabs
+        activeId={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: "employees", label: "Data Pegawai & PKL" },
+          { id: "payroll", label: "Penggajian & Kasbon" },
+        ]}
+      />
 
       {activeTab === "employees" && (
         <DataTable
@@ -438,9 +425,13 @@ export default function HrPage() {
           rowKey={(u) => u.user_id}
           searchPlaceholder="Cari nama pekerja..."
           searchKeys={(u) => `${u.full_name} ${u.role_name} ${u.employment_type}`}
-          emptyTitle={
-            employeesQuery.isLoading ? "Memuat data pekerja..." : "Belum ada data pekerja"
+          loading={employeesQuery.isLoading}
+          error={
+            employeesQuery.isError ? "Gagal memuat daftar pegawai dari server." : null
           }
+          onRetry={() => void employeesQuery.refetch()}
+          retrying={employeesQuery.isFetching}
+          emptyTitle="Belum ada data pekerja"
         />
       )}
 
@@ -543,37 +534,47 @@ export default function HrPage() {
                   </div>
                 </div>
 
-                <button
+                <LoadingButton
                   type="submit"
-                  disabled={createPayrollMutation.isPending}
-                  className="w-full rounded-lg bg-emerald-900 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  variant="primary"
+                  loading={createPayrollMutation.isPending}
+                  loadingText="Menyimpan..."
+                  className="w-full py-2.5"
                 >
-                  {createPayrollMutation.isPending ? "Menyimpan..." : "Simpan Penggajian"}
-                </button>
+                  Simpan Penggajian
+                </LoadingButton>
               </form>
             </div>
 
             <div className="space-y-4 lg:col-span-2">
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-[11px] font-semibold text-slate-500">Total Bruto</p>
-                  <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
-                    {formatRupiah(payrollTotals.gross)}
-                  </p>
+              {payrollsQuery.isLoading ? (
+                <CardGridSkeleton count={3} columns={3} />
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-[11px] font-semibold text-slate-500">Total Bruto</p>
+                    <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                      {formatRupiah(payrollTotals.gross)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-[11px] font-semibold text-slate-500">
+                      Total Potongan Kasbon
+                    </p>
+                    <p className="mt-1 text-lg font-bold text-red-700 tabular-nums">
+                      {formatRupiah(payrollTotals.kasbon)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                    <p className="text-[11px] font-semibold text-emerald-900">
+                      Total Net Dibayarkan
+                    </p>
+                    <p className="mt-1 text-lg font-bold text-emerald-950 tabular-nums">
+                      {formatRupiah(payrollTotals.net)}
+                    </p>
+                  </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <p className="text-[11px] font-semibold text-slate-500">Total Potongan Kasbon</p>
-                  <p className="mt-1 text-lg font-bold text-red-700 tabular-nums">
-                    {formatRupiah(payrollTotals.kasbon)}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                  <p className="text-[11px] font-semibold text-emerald-900">Total Net Dibayarkan</p>
-                  <p className="mt-1 text-lg font-bold text-emerald-950 tabular-nums">
-                    {formatRupiah(payrollTotals.net)}
-                  </p>
-                </div>
-              </div>
+              )}
 
               <DataTable
                 data={filteredPayrolls}
@@ -583,11 +584,13 @@ export default function HrPage() {
                 searchKeys={(p) =>
                   `${p.employee.full_name} ${p.period_label ?? ""} ${formatPayrollTypeLabel(p.payment_type)}`
                 }
-                emptyTitle={
-                  payrollsQuery.isLoading
-                    ? "Memuat riwayat penggajian..."
-                    : "Belum ada catatan penggajian"
+                loading={payrollsQuery.isLoading}
+                error={
+                  payrollsQuery.isError ? "Gagal memuat riwayat penggajian dari server." : null
                 }
+                onRetry={() => void payrollsQuery.refetch()}
+                retrying={payrollsQuery.isFetching}
+                emptyTitle="Belum ada catatan penggajian"
                 filters={
                   <>
                     <select
@@ -636,6 +639,7 @@ export default function HrPage() {
         mode={modalMode ?? "create"}
         isOwner={isOwner}
         canManageSalary={isOwner}
+        loading={createEmployeeMutation.isPending || updateEmployeeMutation.isPending}
         initialUser={editingEmployee}
         existingUsernames={employees.map((u) => u.username)}
         onSubmit={handleSaveEmployee}

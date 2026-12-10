@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Leaf, Lock, User } from "lucide-react";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
 import { useToast } from "@/components/ui/Toast";
 import { useLoginMutation } from "@/lib/api/auth";
 
@@ -69,10 +70,10 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#f6f8f7] p-6">
+    <div className="flex min-h-screen items-center justify-center bg-[#f6f8f7] p-4 sm:p-6">
       <div className="grid w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:grid-cols-2">
         {/* Panel Brand Kiri */}
-        <div className="flex flex-col justify-between bg-emerald-950 p-8 text-white">
+        <div className="flex flex-col justify-between bg-emerald-950 p-6 text-white sm:p-8">
           <div>
             <div className="inline-flex items-center gap-2.5 rounded-xl bg-white/10 px-3 py-2">
               <Leaf className="h-5 w-5 text-emerald-300" />
@@ -103,7 +104,7 @@ export default function LoginPage() {
         </div>
 
         {/* Panel Form Login Kanan */}
-        <div className="p-8">
+        <div className="p-6 sm:p-8">
           <h2 className="text-xl font-bold text-slate-900">Masuk ke Akun Anda</h2>
           <p className="mt-1 text-sm text-slate-600">
             Masukkan kredensial yang diberikan oleh Owner Keloria.
@@ -154,13 +155,15 @@ export default function LoginPage() {
               </div>
             )}
 
-            <button
+            <LoadingButton
               type="submit"
-              disabled={loginMutation.isPending}
-              className="w-full rounded-lg bg-emerald-900 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+              variant="primary"
+              loading={loginMutation.isPending}
+              loadingText="Memeriksa..."
+              className="w-full py-2.5"
             >
-              {loginMutation.isPending ? "Memeriksa..." : "Masuk"}
-            </button>
+              Masuk
+            </LoadingButton>
           </form>
 
           {isDevMode && (

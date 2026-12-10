@@ -11,14 +11,18 @@ import {
   Plus,
   Settings,
   Users,
-  X,
 } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { CardGridSkeleton, Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import {
   AttendanceRowDto,
@@ -95,6 +99,8 @@ export default function AbsensiPage() {
 
   const [activeTab, setActiveTab] = useState<AttendanceTab>("mine");
   const [notes, setNotes] = useState("");
+  const [readingGps, setReadingGps] = useState(false);
+  const [readingSettingsGps, setReadingSettingsGps] = useState(false);
   const [todayKey, setTodayKey] = useState("");
   const [filterMonth, setFilterMonth] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
@@ -160,9 +166,11 @@ export default function AbsensiPage() {
   const effectiveManualUserId = manualUserId || employeeOptions[0]?.user_id || 0;
 
   const handleClockIn = async () => {
-    if (!sessionUser || clockInMut.isPending) return;
+    if (!sessionUser || clockInMut.isPending || readingGps) return;
+    setReadingGps(true);
     try {
       const coords = await readBrowserLocation();
+      setReadingGps(false);
       const saved = await clockInMut.mutateAsync({
         latitude: coords.lat,
         longitude: coords.lng,
@@ -171,14 +179,17 @@ export default function AbsensiPage() {
       setNotes("");
       showToast(`Absen masuk berhasil dicatat (${saved.status}).`);
     } catch (err) {
+      setReadingGps(false);
       showToast(err instanceof Error ? err.message : "Gagal mencatat absen masuk.", "error");
     }
   };
 
   const handleClockOut = async () => {
-    if (!sessionUser || !todayRecord || clockOutMut.isPending) return;
+    if (!sessionUser || !todayRecord || clockOutMut.isPending || readingGps) return;
+    setReadingGps(true);
     try {
       const coords = await readBrowserLocation();
+      setReadingGps(false);
       const updated = await clockOutMut.mutateAsync({
         latitude: coords.lat,
         longitude: coords.lng,
@@ -191,6 +202,7 @@ export default function AbsensiPage() {
           : "Absen pulang berhasil dicatat.",
       );
     } catch (err) {
+      setReadingGps(false);
       showToast(err instanceof Error ? err.message : "Gagal mencatat absen pulang.", "error");
     }
   };
@@ -226,14 +238,19 @@ export default function AbsensiPage() {
   };
 
   const handleUseCurrentCoords = async () => {
-    const coords = await readBrowserLocation();
-    if (coords.lat === null || coords.lng === null) {
-      showToast("GPS tidak tersedia atau izin lokasi ditolak.", "error");
-      return;
+    setReadingSettingsGps(true);
+    try {
+      const coords = await readBrowserLocation();
+      if (coords.lat === null || coords.lng === null) {
+        showToast("GPS tidak tersedia atau izin lokasi ditolak.", "error");
+        return;
+      }
+      setFormLat(String(coords.lat));
+      setFormLng(String(coords.lng));
+      showToast("Koordinat lokasi saat ini berhasil diisi.");
+    } finally {
+      setReadingSettingsGps(false);
     }
-    setFormLat(String(coords.lat));
-    setFormLng(String(coords.lng));
-    showToast("Koordinat lokasi saat ini berhasil diisi.");
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -337,7 +354,7 @@ export default function AbsensiPage() {
   const hasClockedIn = Boolean(todayRecord?.clock_in_at);
   const hasClockedOut = Boolean(todayRecord?.clock_out_at);
   const isManualOnlyToday = Boolean(todayRecord && !todayRecord.clock_in_at);
-  const submitting = clockInMut.isPending || clockOutMut.isPending;
+  const submitting = readingGps || clockInMut.isPending || clockOutMut.isPending;
 
   return (
     <AppLayout>
@@ -370,38 +387,58 @@ export default function AbsensiPage() {
 
       {/* Tab navigasi: Anak PKL & Pegawai hanya melihat tab Absensi Saya */}
       {isManagerOrOwner && (
-        <div className="mb-5 flex gap-2 border-b border-slate-200 pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab("mine")}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              effectiveTab === "mine"
-                ? "bg-emerald-900 text-white"
-                : "bg-white text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <CalendarCheck className="h-4 w-4" />
-            Absensi Saya
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("team")}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
-              effectiveTab === "team"
-                ? "bg-emerald-900 text-white"
-                : "bg-white text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            Rekap Kehadiran Tim
-          </button>
-        </div>
+        <Tabs
+          activeId={effectiveTab}
+          onChange={setActiveTab}
+          items={[
+            {
+              id: "mine",
+              label: "Absensi Saya",
+              icon: <CalendarCheck className="h-4 w-4" />,
+            },
+            {
+              id: "team",
+              label: "Rekap Kehadiran Tim",
+              icon: <Users className="h-4 w-4" />,
+            },
+          ]}
+        />
       )}
 
       {effectiveTab === "mine" && (
         <div className="space-y-6">
           {/* Kartu Absen Hari Ini */}
-          <div className="grid gap-5 lg:grid-cols-3">
+          {myQuery.isLoading ? (
+            <div className="grid gap-5 lg:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
+                <Skeleton className="h-4 w-44" />
+                <Skeleton className="mt-2 h-6 w-56" />
+                <Skeleton className="mt-2 h-3.5 w-72 max-w-full" />
+                <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                  <Skeleton className="h-20 rounded-xl" />
+                  <Skeleton className="h-20 rounded-xl" />
+                  <Skeleton className="h-20 rounded-xl" />
+                </div>
+                <Skeleton className="mt-5 h-10 w-48 rounded-xl" />
+              </div>
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <Skeleton className="h-5 w-36" />
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <Skeleton key={idx} className="h-20 rounded-xl" />
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : myQuery.isError ? (
+            <QueryErrorState
+              title="Gagal memuat absensi hari ini"
+              message="Tidak dapat mengambil status kehadiran dan riwayat absensi Anda."
+              onRetry={() => void myQuery.refetch()}
+              retrying={myQuery.isFetching}
+            />
+          ) : (
+            <div className="grid gap-5 lg:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -474,25 +511,29 @@ export default function AbsensiPage() {
 
                   <div className="flex flex-wrap items-center gap-3">
                     {!hasClockedIn ? (
-                      <button
+                      <LoadingButton
                         type="button"
-                        disabled={submitting}
+                        variant="primary"
+                        loading={submitting}
+                        loadingText={readingGps ? "Mengambil lokasi..." : "Mencatat..."}
+                        icon={<LogIn className="h-4 w-4" />}
                         onClick={handleClockIn}
-                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                        className="rounded-xl px-5 py-2.5"
                       >
-                        <LogIn className="h-4 w-4" />
-                        {clockInMut.isPending ? "Memproses..." : "Absen Masuk Sekarang"}
-                      </button>
+                        Absen Masuk Sekarang
+                      </LoadingButton>
                     ) : (
-                      <button
+                      <LoadingButton
                         type="button"
-                        disabled={submitting}
+                        variant="primary"
+                        loading={submitting}
+                        loadingText={readingGps ? "Mengambil lokasi..." : "Mencatat..."}
+                        icon={<LogOut className="h-4 w-4" />}
                         onClick={handleClockOut}
-                        className="inline-flex items-center gap-2 rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
+                        className="rounded-xl bg-sky-700 px-5 py-2.5 hover:bg-sky-600"
                       >
-                        <LogOut className="h-4 w-4" />
-                        {clockOutMut.isPending ? "Memproses..." : "Absen Pulang Sekarang"}
-                      </button>
+                        Absen Pulang Sekarang
+                      </LoadingButton>
                     )}
                     <p className="text-xs text-slate-500">
                       GPS bersifat informatif dan tidak memblokir absen jika sinyal lemah.
@@ -547,13 +588,18 @@ export default function AbsensiPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* Tabel Riwayat Pribadi */}
           <DataTable
             data={myRecords}
             columns={myColumns}
             rowKey={(r) => r.attendance_id}
-            emptyTitle={myQuery.isLoading ? "Memuat riwayat absensi..." : "Belum ada riwayat absensi"}
+            loading={myQuery.isLoading}
+            error={myQuery.isError ? "Gagal memuat riwayat absensi pribadi." : null}
+            onRetry={() => void myQuery.refetch()}
+            retrying={myQuery.isFetching}
+            emptyTitle="Belum ada riwayat absensi"
             emptyDescription="Riwayat kehadiran Anda pada bulan terpilih akan tampil di sini."
             filters={
               <input
@@ -571,28 +617,32 @@ export default function AbsensiPage() {
       {effectiveTab === "team" && isManagerOrOwner && (
         <div className="space-y-4">
           {/* 5 Kartu Ringkasan Tim dari API summary */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-emerald-800">Hadir</p>
-              <p className="mt-1 text-2xl font-bold text-emerald-950">{teamSummary.Hadir}</p>
+          {teamQuery.isLoading ? (
+            <CardGridSkeleton count={5} columns={5} />
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="rounded-xl border border-emerald-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-emerald-800">Hadir</p>
+                <p className="mt-1 text-2xl font-bold text-emerald-950">{teamSummary.Hadir}</p>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-amber-800">Terlambat</p>
+                <p className="mt-1 text-2xl font-bold text-amber-950">{teamSummary.Terlambat}</p>
+              </div>
+              <div className="rounded-xl border border-sky-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-sky-800">Izin</p>
+                <p className="mt-1 text-2xl font-bold text-sky-950">{teamSummary.Izin}</p>
+              </div>
+              <div className="rounded-xl border border-indigo-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-indigo-800">Sakit</p>
+                <p className="mt-1 text-2xl font-bold text-indigo-950">{teamSummary.Sakit}</p>
+              </div>
+              <div className="rounded-xl border border-red-200 bg-white p-4 shadow-xs">
+                <p className="text-xs font-medium text-red-700">Alpa</p>
+                <p className="mt-1 text-2xl font-bold text-red-900">{teamSummary.Alpa}</p>
+              </div>
             </div>
-            <div className="rounded-xl border border-amber-200 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-amber-800">Terlambat</p>
-              <p className="mt-1 text-2xl font-bold text-amber-950">{teamSummary.Terlambat}</p>
-            </div>
-            <div className="rounded-xl border border-sky-200 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-sky-800">Izin</p>
-              <p className="mt-1 text-2xl font-bold text-sky-950">{teamSummary.Izin}</p>
-            </div>
-            <div className="rounded-xl border border-indigo-200 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-indigo-800">Sakit</p>
-              <p className="mt-1 text-2xl font-bold text-indigo-950">{teamSummary.Sakit}</p>
-            </div>
-            <div className="rounded-xl border border-red-200 bg-white p-4 shadow-xs">
-              <p className="text-xs font-medium text-red-700">Alpa</p>
-              <p className="mt-1 text-2xl font-bold text-red-900">{teamSummary.Alpa}</p>
-            </div>
-          </div>
+          )}
 
           <DataTable
             data={teamRecords}
@@ -600,9 +650,11 @@ export default function AbsensiPage() {
             rowKey={(r) => r.attendance_id}
             searchPlaceholder="Cari nama atau username pegawai..."
             searchKeys={(r) => `${r.employee_name ?? ""} ${r.username ?? ""} ${r.role_name ?? ""}`}
-            emptyTitle={
-              teamQuery.isLoading ? "Memuat rekap kehadiran..." : "Belum ada data kehadiran tim"
-            }
+            loading={teamQuery.isLoading}
+            error={teamQuery.isError ? "Gagal memuat rekap kehadiran tim." : null}
+            onRetry={() => void teamQuery.refetch()}
+            retrying={teamQuery.isFetching}
+            emptyTitle="Belum ada data kehadiran tim"
             emptyDescription="Data absen masuk, pulang, maupun izin/sakit tim akan muncul di sini."
             filters={
               <div className="flex flex-wrap items-center gap-2">
@@ -633,221 +685,216 @@ export default function AbsensiPage() {
       )}
 
       {/* Modal Catat Izin / Sakit / Alpa */}
-      {manualModalOpen && isManagerOrOwner && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">Catat Status Kehadiran</h3>
-              <button
-                type="button"
-                onClick={() => setManualModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+      <Modal
+        open={manualModalOpen && isManagerOrOwner}
+        onClose={() => setManualModalOpen(false)}
+        title="Catat Status Kehadiran"
+        size="md"
+        preventClose={manualMut.isPending}
+      >
+        <form onSubmit={handleSaveManual} className="space-y-4">
+          <FormField label="Pegawai / Anak PKL" required>
+            <select
+              value={effectiveManualUserId}
+              onChange={(e) => setManualUserId(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+              required
+            >
+              {employeeOptions.length === 0 ? (
+                <option value="">Memuat daftar pegawai...</option>
+              ) : (
+                employeeOptions.map((u) => (
+                  <option key={u.user_id} value={u.user_id}>
+                    {u.full_name} ({u.role_name})
+                  </option>
+                ))
+              )}
+            </select>
+          </FormField>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="Tanggal" required>
+              <input
+                type="date"
+                value={manualDate}
+                onChange={(e) => setManualDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                required
+              />
+            </FormField>
+            <FormField label="Status" required>
+              <select
+                value={manualStatus}
+                onChange={(e) => setManualStatus(e.target.value as AttendanceStatus)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
               >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveManual} className="space-y-4">
-              <FormField label="Pegawai / Anak PKL" required>
-                <select
-                  value={effectiveManualUserId}
-                  onChange={(e) => setManualUserId(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                  required
-                >
-                  {employeeOptions.length === 0 ? (
-                    <option value="">Memuat daftar pegawai...</option>
-                  ) : (
-                    employeeOptions.map((u) => (
-                      <option key={u.user_id} value={u.user_id}>
-                        {u.full_name} ({u.role_name})
-                      </option>
-                    ))
-                  )}
-                </select>
-              </FormField>
-
-              <div className="grid grid-cols-2 gap-3">
-                <FormField label="Tanggal" required>
-                  <input
-                    type="date"
-                    value={manualDate}
-                    onChange={(e) => setManualDate(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    required
-                  />
-                </FormField>
-                <FormField label="Status" required>
-                  <select
-                    value={manualStatus}
-                    onChange={(e) => setManualStatus(e.target.value as AttendanceStatus)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                  >
-                    <option value="Izin">Izin</option>
-                    <option value="Sakit">Sakit</option>
-                    <option value="Hadir">Hadir</option>
-                    <option value="Terlambat">Terlambat</option>
-                    <option value="Alpa">Alpa</option>
-                  </select>
-                </FormField>
-              </div>
-
-              <FormField label="Keterangan">
-                <textarea
-                  rows={2}
-                  value={manualNotes}
-                  onChange={(e) => setManualNotes(e.target.value)}
-                  placeholder="Contoh: Izin keperluan keluarga / surat dokter"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                />
-              </FormField>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setManualModalOpen(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={manualMut.isPending || !effectiveManualUserId}
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-                >
-                  {manualMut.isPending ? "Menyimpan..." : "Simpan Status"}
-                </button>
-              </div>
-            </form>
+                <option value="Izin">Izin</option>
+                <option value="Sakit">Sakit</option>
+                <option value="Hadir">Hadir</option>
+                <option value="Terlambat">Terlambat</option>
+                <option value="Alpa">Alpa</option>
+              </select>
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <FormField label="Keterangan">
+            <textarea
+              rows={2}
+              value={manualNotes}
+              onChange={(e) => setManualNotes(e.target.value)}
+              placeholder="Contoh: Izin keperluan keluarga / surat dokter"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+            />
+          </FormField>
+
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
+              onClick={() => setManualModalOpen(false)}
+              disabled={manualMut.isPending}
+              className="w-full sm:w-auto"
+            >
+              Batal
+            </LoadingButton>
+            <LoadingButton
+              type="submit"
+              variant="primary"
+              loading={manualMut.isPending}
+              loadingText="Menyimpan..."
+              disabled={!effectiveManualUserId}
+              className="w-full sm:w-auto"
+            >
+              Simpan Status
+            </LoadingButton>
+          </div>
+        </form>
+      </Modal>
 
       {/* Modal Pengaturan Jam Kerja & Lokasi */}
-      {settingsOpen && isManagerOrOwner && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">Pengaturan Jam Kerja &amp; Lokasi</h3>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveSettings} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <FormField label="Jam Masuk (WIB)" required>
-                  <input
-                    type="time"
-                    value={formStart}
-                    onChange={(e) => setFormStart(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    required
-                  />
-                </FormField>
-                <FormField label="Jam Pulang (WIB)" required>
-                  <input
-                    type="time"
-                    value={formEnd}
-                    onChange={(e) => setFormEnd(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    required
-                  />
-                </FormField>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <FormField label="Toleransi Datang (menit)" required>
-                  <input
-                    type="number"
-                    min={0}
-                    max={180}
-                    value={formLateTol}
-                    onChange={(e) => setFormLateTol(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    required
-                  />
-                </FormField>
-                <FormField label="Toleransi Pulang (menit)" required>
-                  <input
-                    type="number"
-                    min={0}
-                    max={180}
-                    value={formEarlyTol}
-                    onChange={(e) => setFormEarlyTol(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    required
-                  />
-                </FormField>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">
-                    Titik Lokasi Kerja (Opsional)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleUseCurrentCoords}
-                    className="text-xs font-medium text-emerald-800 hover:underline"
-                  >
-                    Ambil Koordinat Saat Ini
-                  </button>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <FormField label="Latitude">
-                    <input
-                      type="text"
-                      value={formLat}
-                      onChange={(e) => setFormLat(e.target.value)}
-                      placeholder="-6.200000"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    />
-                  </FormField>
-                  <FormField label="Longitude">
-                    <input
-                      type="text"
-                      value={formLng}
-                      onChange={(e) => setFormLng(e.target.value)}
-                      placeholder="106.800000"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    />
-                  </FormField>
-                  <FormField label="Radius (meter)">
-                    <input
-                      type="number"
-                      min={10}
-                      max={10000}
-                      value={formRadius}
-                      onChange={(e) => setFormRadius(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
-                    />
-                  </FormField>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={settingsMut.isPending}
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-                >
-                  {settingsMut.isPending ? "Menyimpan..." : "Simpan Pengaturan"}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={settingsOpen && isManagerOrOwner}
+        onClose={() => setSettingsOpen(false)}
+        title="Pengaturan Jam Kerja & Lokasi"
+        size="lg"
+        preventClose={settingsMut.isPending}
+      >
+        <form onSubmit={handleSaveSettings} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="Jam Masuk (WIB)" required>
+              <input
+                type="time"
+                value={formStart}
+                onChange={(e) => setFormStart(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                required
+              />
+            </FormField>
+            <FormField label="Jam Pulang (WIB)" required>
+              <input
+                type="time"
+                value={formEnd}
+                onChange={(e) => setFormEnd(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                required
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="Toleransi Datang (menit)" required>
+              <input
+                type="number"
+                min={0}
+                max={180}
+                value={formLateTol}
+                onChange={(e) => setFormLateTol(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                required
+              />
+            </FormField>
+            <FormField label="Toleransi Pulang (menit)" required>
+              <input
+                type="number"
+                min={0}
+                max={180}
+                value={formEarlyTol}
+                onChange={(e) => setFormEarlyTol(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                required
+              />
+            </FormField>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                Titik Lokasi Kerja (Opsional)
+              </span>
+              <LoadingButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={readingSettingsGps}
+                loadingText="Membaca GPS..."
+                icon={<MapPin className="h-3.5 w-3.5 text-emerald-800" />}
+                onClick={handleUseCurrentCoords}
+              >
+                Gunakan Lokasi Saya Saat Ini
+              </LoadingButton>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <FormField label="Latitude">
+                <input
+                  type="text"
+                  value={formLat}
+                  onChange={(e) => setFormLat(e.target.value)}
+                  placeholder="-6.200000"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                />
+              </FormField>
+              <FormField label="Longitude">
+                <input
+                  type="text"
+                  value={formLng}
+                  onChange={(e) => setFormLng(e.target.value)}
+                  placeholder="106.800000"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                />
+              </FormField>
+              <FormField label="Radius (meter)">
+                <input
+                  type="number"
+                  min={10}
+                  max={10000}
+                  value={formRadius}
+                  onChange={(e) => setFormRadius(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none"
+                />
+              </FormField>
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
+              onClick={() => setSettingsOpen(false)}
+              disabled={settingsMut.isPending}
+              className="w-full sm:w-auto"
+            >
+              Batal
+            </LoadingButton>
+            <LoadingButton
+              type="submit"
+              variant="primary"
+              loading={settingsMut.isPending}
+              loadingText="Menyimpan..."
+              className="w-full sm:w-auto"
+            >
+              Simpan Pengaturan
+            </LoadingButton>
+          </div>
+        </form>
+      </Modal>
     </AppLayout>
   );
 }
