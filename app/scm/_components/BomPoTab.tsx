@@ -259,6 +259,7 @@ export function BomPoTab({
             label: po.po_status === "Dipesan" ? "Tandai Diterima" : "Tandai Selesai",
             icon: <ArrowRight className="h-3.5 w-3.5" />,
             variant: "primary",
+            disabled: updatePoStatusMutation.isPending,
             onClick: () => handleAdvancePoStatus(po),
           });
         }

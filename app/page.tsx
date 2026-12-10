@@ -271,16 +271,16 @@ export default function DashboardPage() {
               <Skeleton className="mt-1.5 h-4 w-56" />
             ) : (
               <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span className="inline-flex items-center gap-1">
+                <span className="inline-flex items-center gap-1 tabular-nums">
                   <Clock className="h-3.5 w-3.5 text-slate-400" />
                   Jam kerja {attSettings?.work_start_time ?? "08:00"}–
                   {attSettings?.work_end_time ?? "17:00"} WIB
                 </span>
                 {todayAtt?.clock_in_at && (
-                  <span>• Masuk: {formatTimeWib(todayAtt.clock_in_at)}</span>
+                  <span className="tabular-nums">• Masuk: {formatTimeWib(todayAtt.clock_in_at)}</span>
                 )}
                 {todayAtt?.clock_out_at && (
-                  <span>• Pulang: {formatTimeWib(todayAtt.clock_out_at)}</span>
+                  <span className="tabular-nums">• Pulang: {formatTimeWib(todayAtt.clock_out_at)}</span>
                 )}
                 {!todayAtt && <span>• Bulan ini: {myAtt.summary.Hadir} Hadir, {myAtt.summary.Terlambat} Terlambat</span>}
               </p>

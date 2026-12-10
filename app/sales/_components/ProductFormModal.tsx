@@ -292,6 +292,7 @@ function ProductFormModalBody({
                     <button
                       type="button"
                       onClick={() => setProdBom((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Hapus bahan BOM"
                       className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
