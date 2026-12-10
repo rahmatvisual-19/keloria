@@ -7,6 +7,7 @@ import { useToast } from "@/components/ui/Toast";
 import { FinanceInvoiceItem } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { openProtectedDocument } from "@/lib/client/http";
+import { subtractMoney } from "@/lib/money";
 import { extractErrorMessage } from "./utils";
 
 interface InvoiceDetailModalProps {
@@ -20,6 +21,16 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
   if (!invoice) return null;
 
   const isOrderCancelled = invoice.order.order_status === "Dibatalkan";
+  const shippingBilled = invoice.shipping_cost_billed ?? "0.00";
+  const baseBilled = subtractMoney(invoice.total_billed, shippingBilled);
+  const showBreakdown =
+    invoice.invoice_type === "PELUNASAN" || Number(shippingBilled) > 0;
+  const baseBilledLabel =
+    invoice.invoice_type === "PELUNASAN"
+      ? "Pelunasan Sisa Pesanan (50%)"
+      : invoice.invoice_type === "DP_50"
+        ? "Uang Muka Pesanan (DP 50%)"
+        : "Subtotal Produk / Pesanan";
 
   const handleOpenProof = async (paymentId: number) => {
     try {
@@ -84,6 +95,30 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
             </p>
           </div>
         </div>
+
+        {showBreakdown && (
+          <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+            <p className="mb-2 font-semibold text-slate-700">Rincian Total Tagihan</p>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-slate-600">
+                <span>{baseBilledLabel}</span>
+                <span className="font-medium text-slate-900 tabular-nums">
+                  {formatRupiah(baseBilled)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Ongkos Kirim</span>
+                <span className="font-medium text-slate-900 tabular-nums">
+                  {formatRupiah(shippingBilled)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 font-bold text-slate-900">
+                <span>Total Tagihan</span>
+                <span className="tabular-nums">{formatRupiah(invoice.total_billed)}</span>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="mt-5">
           <h3 className="text-sm font-bold text-slate-900">
