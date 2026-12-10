@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRight, Building2, Calculator, FileText } from "lucide-react";
+import { ArrowRight, Building2, Calculator, ExternalLink, FileText } from "lucide-react";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
@@ -26,9 +26,16 @@ interface BomPoTabProps {
   suppliers: ScmSupplier[];
   canCreateScm: boolean;
   canEditScm: boolean;
+  initialOrderId?: number | null;
 }
 
-export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoTabProps) {
+export function BomPoTab({
+  orders,
+  suppliers,
+  canCreateScm,
+  canEditScm,
+  initialOrderId,
+}: BomPoTabProps) {
   const { showToast } = useToast();
 
   // Hanya order B2B (PO_Besar) dengan DP 50% terverifikasi (bukan Menunggu_Pembayaran / Dibatalkan)
@@ -40,7 +47,7 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
     [orders],
   );
 
-  const [selectedOrderId, setSelectedOrderId] = useState<number>(0);
+  const [selectedOrderId, setSelectedOrderId] = useState<number>(initialOrderId ?? 0);
   const [selectedSupplierId, setSelectedSupplierId] = useState<number>(0);
   const [bomOverrides, setBomOverrides] = useState<
     Record<number, { qty?: number; unit_cost?: number; supplier_id?: number }>
@@ -175,9 +182,7 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
         showToast(
           `${res.po_number} berstatus Diterima`,
           "success",
-          res.expense_auto_created
-            ? "Biaya Pembelian Supplier otomatis tercatat di modul Finance."
-            : undefined,
+          "Penerimaan bahan baku telah dikonfirmasi oleh SCM.",
         );
       } else {
         showToast(`${res.po_number} berstatus Selesai`);
@@ -215,6 +220,25 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
       render: (po) => <span className="font-semibold tabular-nums">{formatRupiah(po.total_cost)}</span>,
     },
     {
+      key: "payment",
+      header: "Pembayaran Finance",
+      render: (po) =>
+        po.is_paid ? (
+          <div>
+            <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+              Terverifikasi Finance
+            </span>
+            {po.paid_by_name && (
+              <p className="mt-0.5 text-[11px] text-slate-500">Oleh {po.paid_by_name}</p>
+            )}
+          </div>
+        ) : (
+          <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+            Menunggu Verifikasi Finance
+          </span>
+        ),
+    },
+    {
       key: "status",
       header: "Status PO",
       render: (po) => <StatusBadge status={po.po_status} />,
@@ -225,12 +249,27 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
       align: "center",
       render: (po) => {
         const items: ActionMenuItem[] = [];
-        if (po.po_status !== "Selesai" && canEditScm) {
+        const canReceive = po.po_status === "Dipesan" && po.is_paid;
+        const canFinish = po.po_status === "Diterima";
+        if ((canReceive || canFinish) && canEditScm) {
           items.push({
             label: po.po_status === "Dipesan" ? "Tandai Diterima" : "Tandai Selesai",
             icon: <ArrowRight className="h-3.5 w-3.5" />,
             variant: "primary",
             onClick: () => handleAdvancePoStatus(po),
+          });
+        }
+        if (po.is_paid) {
+          items.push({
+            label: "Lihat Bukti Bayar Finance",
+            icon: <ExternalLink className="h-3.5 w-3.5" />,
+            onClick: async () => {
+              try {
+                await openProtectedDocument(`/api/v1/finance/purchase-orders/${po.po_id}/proof`);
+              } catch (err) {
+                showToast(extractErrorMessage(err, "Gagal membuka bukti pembayaran PO."), "error");
+              }
+            },
           });
         }
         items.push({

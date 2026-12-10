@@ -28,6 +28,7 @@ interface KanbanTabProps {
   orders: ScmOrder[];
   isLoading: boolean;
   canEditScm: boolean;
+  onGoToBomPo?: (orderId: number) => void;
 }
 
 interface PendingTransition {
@@ -35,7 +36,7 @@ interface PendingTransition {
   targetStatus: AdvanceTargetStatus;
 }
 
-export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
+export function KanbanTab({ orders, isLoading, canEditScm, onGoToBomPo }: KanbanTabProps) {
   const { showToast } = useToast();
   const updateStatusMutation = useUpdateOrderStatusMutation();
 
@@ -214,6 +215,17 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
       return;
     }
 
+    if (targetStatus === "Produksi" && order.requires_supplier_po) {
+      showToast(
+        "Pembelian Supplier Diperlukan",
+        "error",
+        order.has_po
+          ? "PO Supplier untuk pesanan ini belum Diterima. Selesaikan pembayaran di Finance & tandai PO Diterima terlebih dahulu."
+          : "Pesanan B2B dengan stok 0 harus melakukan pembelian bahan baku di menu Kalkulator BOM & PO Supplier terlebih dahulu.",
+      );
+      return;
+    }
+
     if (targetStatus === "Dikirim" && !order.settlement_paid) {
       showToast(
         "Pengiriman Diblokir",
@@ -326,34 +338,64 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
             Siap Masuk Produksi (DP 50% Sudah Terverifikasi — bisa ditarik ke kolom Produksi)
           </p>
           <div className="mt-2.5 flex flex-wrap gap-3">
-            {dpReadyOrders.map((order) => (
-              <div
-                key={order.order_id}
-                draggable={canEditScm}
-                onDragStart={(e) => handleDragStart(e, order.order_id)}
-                onDragEnd={handleDragEnd}
-                className={`flex items-center gap-3 rounded-lg border border-sky-200 bg-white px-3.5 py-2 text-xs transition-all ${
-                  canEditScm ? "cursor-grab hover:border-emerald-600 active:cursor-grabbing" : ""
-                } ${draggedOrderId === order.order_id ? "opacity-50 ring-2 ring-emerald-700" : ""}`}
-              >
-                {canEditScm && <GripVertical className="h-4 w-4 shrink-0 text-slate-400" />}
-                <div>
-                  <p className="font-bold text-slate-900">{order.order_number}</p>
-                  <p className="text-slate-600">{order.customer.customer_name}</p>
+            {dpReadyOrders.map((order) => {
+              const blockedByPo = order.requires_supplier_po;
+              const canDragCard = canEditScm && !blockedByPo;
+              return (
+                <div
+                  key={order.order_id}
+                  draggable={canDragCard}
+                  onDragStart={(e) => {
+                    if (!canDragCard) return;
+                    handleDragStart(e, order.order_id);
+                  }}
+                  onDragEnd={handleDragEnd}
+                  className={`flex flex-wrap items-center gap-3 rounded-lg border px-3.5 py-2 text-xs transition-all ${
+                    blockedByPo
+                      ? "border-amber-300 bg-amber-50/80"
+                      : "border-sky-200 bg-white"
+                  } ${
+                    canDragCard ? "cursor-grab hover:border-emerald-600 active:cursor-grabbing" : ""
+                  } ${draggedOrderId === order.order_id ? "opacity-50 ring-2 ring-emerald-700" : ""}`}
+                >
+                  {canDragCard && <GripVertical className="h-4 w-4 shrink-0 text-slate-400" />}
+                  <div>
+                    <p className="font-bold text-slate-900">{order.order_number}</p>
+                    <p className="text-slate-600">{order.customer.customer_name}</p>
+                    {blockedByPo && (
+                      <p className="mt-0.5 text-[11px] font-medium text-amber-800">
+                        {order.has_po
+                          ? "Menunggu PO Supplier Diterima"
+                          : "Stok produk 0 — wajib beli bahan ke supplier dahulu"}
+                      </p>
+                    )}
+                  </div>
+                  {canEditScm && blockedByPo && onGoToBomPo ? (
+                    <button
+                      type="button"
+                      onClick={() => onGoToBomPo(order.order_id)}
+                      className="inline-flex items-center gap-1 rounded-md bg-amber-700 px-2.5 py-1.5 font-medium text-white hover:bg-amber-800"
+                    >
+                      {order.has_po ? "Cek PO Supplier" : "Beli ke Supplier"}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    canEditScm &&
+                    !blockedByPo && (
+                      <button
+                        type="button"
+                        disabled={updateStatusMutation.isPending}
+                        onClick={() => advanceOrderStatus(order)}
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-900 px-2.5 py-1.5 font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        Mulai Produksi
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )
+                  )}
                 </div>
-                {canEditScm && (
-                  <button
-                    type="button"
-                    disabled={updateStatusMutation.isPending}
-                    onClick={() => advanceOrderStatus(order)}
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-900 px-2.5 py-1.5 font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
-                  >
-                    Mulai Produksi
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -367,6 +409,7 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
           const isValidTarget =
             draggedOrder !== null &&
             expectedNext === colStatus &&
+            !(colStatus === "Produksi" && draggedOrder.requires_supplier_po) &&
             !(colStatus === "Dikirim" && !draggedOrder.settlement_paid);
 
           const columnHighlight = isOver
@@ -402,9 +445,11 @@ export function KanbanTab({ orders, isLoading, canEditScm }: KanbanTabProps) {
                 >
                   {isValidTarget
                     ? `Lepas di sini → ${colStatus.replaceAll("_", " ")}`
-                    : colStatus === "Dikirim" && draggedOrder && !draggedOrder.settlement_paid
-                      ? "Diblokir: pelunasan belum Lunas"
-                      : "Tidak bisa melompat / mundur tahap"}
+                    : colStatus === "Produksi" && draggedOrder?.requires_supplier_po
+                      ? "Diblokir: wajib PO Supplier & Diterima dahulu"
+                      : colStatus === "Dikirim" && draggedOrder && !draggedOrder.settlement_paid
+                        ? "Diblokir: pelunasan belum Lunas"
+                        : "Tidak bisa melompat / mundur tahap"}
                 </div>
               )}
 

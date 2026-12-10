@@ -46,6 +46,10 @@ export interface ScmOrder {
   quarantine_doc_number: string | null;
   tracking_number: string | null;
   settlement_paid: boolean;
+  has_zero_stock: boolean;
+  has_po: boolean;
+  has_received_po: boolean;
+  requires_supplier_po: boolean;
   customer: {
     customer_id: number;
     customer_name: string;
@@ -80,6 +84,9 @@ export interface ScmPurchaseOrder {
   po_date: string;
   total_cost: string;
   po_status: PoStatus;
+  is_paid: boolean;
+  paid_at: string | null;
+  paid_by_name: string | null;
   order: {
     order_id: number;
     order_number: string;

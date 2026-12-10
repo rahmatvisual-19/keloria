@@ -29,6 +29,7 @@ export default function ScmPage() {
   const canViewSales = can("SALES", "view");
 
   const [activeTab, setActiveTab] = useState<ScmTab>("kanban");
+  const [bomTargetOrderId, setBomTargetOrderId] = useState<number | null>(null);
 
   const scmOrdersQuery = useScmOrdersQuery(canViewScm);
   const materialsQuery = useMaterialsQuery(canViewScm);
@@ -93,6 +94,10 @@ export default function ScmPage() {
           orders={orders}
           isLoading={scmOrdersQuery.isLoading}
           canEditScm={canEditScm}
+          onGoToBomPo={(orderId) => {
+            setBomTargetOrderId(orderId);
+            setActiveTab("bom");
+          }}
         />
       )}
 
@@ -102,6 +107,7 @@ export default function ScmPage() {
           suppliers={suppliers}
           canCreateScm={canCreateScm}
           canEditScm={canEditScm}
+          initialOrderId={bomTargetOrderId}
         />
       )}
 

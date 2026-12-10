@@ -309,3 +309,63 @@ export function useMonthlyReportQuery(month: string, enabled = true) {
     enabled,
   });
 }
+
+// ============================================================================
+// VERIFIKASI PEMBAYARAN PO SUPPLIER (DARI SCM)
+// ============================================================================
+
+export interface FinancePendingPo {
+  po_id: number;
+  po_number: string;
+  po_date: string;
+  total_cost: string;
+  po_status: string;
+  supplier: {
+    supplier_id: number;
+    supplier_name: string;
+  };
+  order: {
+    order_id: number;
+    order_number: string;
+    customer: {
+      customer_name: string;
+    };
+  };
+  items: {
+    po_item_id: number;
+    material_name: string;
+    qty_ordered: number;
+    unit: string;
+    subtotal_cost: string;
+  }[];
+}
+
+export function usePendingPoQuery(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.pendingPos,
+    queryFn: () => http.get<{ items: FinancePendingPo[] }>("/api/v1/finance/purchase-orders/pending"),
+    enabled,
+  });
+}
+
+export function useVerifyPoPaymentMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ poId, formData }: { poId: number; formData: FormData }) =>
+      http.post<{
+        expense_id: number;
+        po_id: number;
+        po_number: string;
+        amount: string;
+        proof_file_path: string;
+      }>(`/api/v1/finance/purchase-orders/${poId}/verify`, formData),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.pendingPos });
+      qc.invalidateQueries({ queryKey: queryKeys.expenses });
+      qc.invalidateQueries({ queryKey: queryKeys.purchaseOrders });
+      qc.invalidateQueries({ queryKey: queryKeys.cashflow });
+      qc.invalidateQueries({ queryKey: ["reports", "financial"] });
+      qc.invalidateQueries({ queryKey: queryKeys.userLogs });
+    },
+  });
+}

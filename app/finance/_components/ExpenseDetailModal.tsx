@@ -1,11 +1,13 @@
 "use client";
 
 import React from "react";
-import { Lock, X } from "lucide-react";
+import { ExternalLink, Lock, X } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { useToast } from "@/components/ui/Toast";
 import { FinanceExpenseItem } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
-import { formatExpenseCategoryLabel } from "./utils";
+import { openProtectedDocument } from "@/lib/client/http";
+import { extractErrorMessage, formatExpenseCategoryLabel } from "./utils";
 
 interface ExpenseDetailModalProps {
   expense: FinanceExpenseItem | null;
@@ -13,10 +15,19 @@ interface ExpenseDetailModalProps {
 }
 
 export function ExpenseDetailModal({ expense, onClose }: ExpenseDetailModalProps) {
+  const { showToast } = useToast();
   if (!expense) return null;
 
   const categoryLabel = formatExpenseCategoryLabel(expense.category);
   const isScmReadOnly = expense.category === "Pembelian_Supplier" || expense.po_id !== null;
+
+  const handleOpenPoProof = async (poId: number) => {
+    try {
+      await openProtectedDocument(`/api/v1/finance/purchase-orders/${poId}/proof`);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal membuka bukti pembayaran PO."), "error");
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
@@ -55,9 +66,19 @@ export function ExpenseDetailModal({ expense, onClose }: ExpenseDetailModalProps
 
           {expense.purchase_order && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
-              <p className="mb-2 font-semibold text-emerald-950">
-                Rujukan PO Supplier &amp; Pesanan B2B
-              </p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="font-semibold text-emerald-950">
+                  Rujukan PO Supplier &amp; Pesanan B2B
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPoProof(expense.purchase_order!.po_id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-50"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Lihat Bukti Bayar
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="text-slate-500">No. PO Supplier</p>

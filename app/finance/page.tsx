@@ -22,9 +22,11 @@ import { useToast } from "@/components/ui/Toast";
 import {
   FinanceExpenseItem,
   FinanceInvoiceItem,
+  FinancePendingPo,
   useDeleteExpenseMutation,
   useExpensesQuery,
   useInvoicesQuery,
+  usePendingPoQuery,
 } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { openProtectedDocument } from "@/lib/client/http";
@@ -39,6 +41,7 @@ import {
   TableLoadingState,
 } from "./_components/utils";
 import { VerifyPaymentModal } from "./_components/VerifyPaymentModal";
+import { VerifyPoPaymentModal } from "./_components/VerifyPoPaymentModal";
 
 type FinanceTab = "invoices" | "expenses" | "cashflow" | "report";
 
@@ -64,6 +67,7 @@ export default function FinancePage() {
 
   // State Modal
   const [verifyingInvoice, setVerifyingInvoice] = useState<FinanceInvoiceItem | null>(null);
+  const [verifyingPo, setVerifyingPo] = useState<FinancePendingPo | null>(null);
   const [detailInvoice, setDetailInvoice] = useState<FinanceInvoiceItem | null>(null);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<FinanceExpenseItem | null>(null);
@@ -89,6 +93,9 @@ export default function FinancePage() {
     },
     canViewFinance,
   );
+
+  const pendingPoQuery = usePendingPoQuery(canViewFinance);
+  const pendingPos = pendingPoQuery.data?.items ?? [];
 
   const deleteExpenseMutation = useDeleteExpenseMutation();
 
@@ -379,7 +386,13 @@ export default function FinancePage() {
         {(
           [
             { id: "invoices", label: "Invoice & Verifikasi" },
-            { id: "expenses", label: "Biaya (Expenses)" },
+            {
+              id: "expenses",
+              label:
+                pendingPos.length > 0
+                  ? `Biaya (Expenses) (${pendingPos.length} PO Menunggu)`
+                  : "Biaya (Expenses)",
+            },
             { id: "cashflow", label: "Arus Kas & Piutang" },
             { id: "report", label: "Laporan Bulanan (Owner & Manager)" },
           ] as { id: FinanceTab; label: string }[]
@@ -444,65 +457,119 @@ export default function FinancePage() {
         ))}
 
       {/* TAB 2: BIAYA (EXPENSES) */}
-      {activeTab === "expenses" &&
-        (expensesQuery.isLoading ? (
-          <TableLoadingState rows={6} />
-        ) : (
-          <DataTable
-            data={expenses}
-            columns={expenseColumns}
-            rowKey={(e) => e.expense_id}
-            searchPlaceholder="Cari keterangan, kategori, nomor PO, atau order B2B..."
-            searchKeys={(e) =>
-              `${e.description} ${formatExpenseCategoryLabel(e.category)} ${e.purchase_order?.po_number ?? ""} ${e.purchase_order?.order.order_number ?? ""} ${e.purchase_order?.order.customer.customer_name ?? ""}`
-            }
-            emptyTitle="Belum ada catatan biaya"
-            emptyDescription="Catat pengeluaran operasional atau terima PO supplier dari modul SCM."
-            filters={
-              <>
-                <select
-                  aria-label="Filter kategori biaya"
-                  value={expCategoryFilter}
-                  onChange={(e) => setExpCategoryFilter(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
-                >
-                  <option value="ALL">Semua Kategori</option>
-                  <option value="Pembelian_Supplier">Pembelian Supplier</option>
-                  <option value="Operasional">Operasional</option>
-                  <option value="Kemasan">Kemasan</option>
-                  <option value="Ongkir">Ongkir</option>
-                  <option value="Lain">Lain</option>
-                </select>
-                <input
-                  type="date"
-                  aria-label="Biaya dari tanggal"
-                  value={expDateFrom}
-                  onChange={(e) => setExpDateFrom(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-                />
-                <input
-                  type="date"
-                  aria-label="Biaya sampai tanggal"
-                  value={expDateTo}
-                  onChange={(e) => setExpDateTo(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-                />
-                {(expDateFrom || expDateTo) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setExpDateFrom("");
-                      setExpDateTo("");
-                    }}
-                    className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+      {activeTab === "expenses" && (
+        <div className="space-y-5">
+          {pendingPos.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-amber-950">
+                    PO Supplier Menunggu Verifikasi Pembayaran ({pendingPos.length})
+                  </h3>
+                  <p className="text-xs text-amber-800">
+                    Unggah bukti pembayaran &amp; verifikasi agar PO dapat diterima oleh tim SCM.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {pendingPos.map((po) => (
+                  <div
+                    key={po.po_id}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 text-xs shadow-2xs"
                   >
-                    Reset Tgl
-                  </button>
-                )}
-              </>
-            }
-          />
-        ))}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{po.po_number}</span>
+                        <span className="font-bold text-red-700 tabular-nums">
+                          {formatRupiah(po.total_cost)}
+                        </span>
+                      </div>
+                      <p className="font-medium text-slate-700">{po.supplier.supplier_name}</p>
+                      <p className="text-[11px] text-emerald-800">
+                        Order B2B: {po.order.order_number} ({po.order.customer.customer_name})
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {po.items
+                          .map((it) => `${it.material_name} (${it.qty_ordered} ${it.unit})`)
+                          .join(", ")}
+                      </p>
+                    </div>
+                    {canEditFinance && (
+                      <button
+                        type="button"
+                        onClick={() => setVerifyingPo(po)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-900 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Verifikasi &amp; Upload Bukti Bayar
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {expensesQuery.isLoading ? (
+            <TableLoadingState rows={6} />
+          ) : (
+            <DataTable
+              data={expenses}
+              columns={expenseColumns}
+              rowKey={(e) => e.expense_id}
+              searchPlaceholder="Cari keterangan, kategori, nomor PO, atau order B2B..."
+              searchKeys={(e) =>
+                `${e.description} ${formatExpenseCategoryLabel(e.category)} ${e.purchase_order?.po_number ?? ""} ${e.purchase_order?.order.order_number ?? ""} ${e.purchase_order?.order.customer.customer_name ?? ""}`
+              }
+              emptyTitle="Belum ada catatan biaya"
+              emptyDescription="Catat pengeluaran operasional atau verifikasi PO supplier dari modul SCM."
+              filters={
+                <>
+                  <select
+                    aria-label="Filter kategori biaya"
+                    value={expCategoryFilter}
+                    onChange={(e) => setExpCategoryFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                  >
+                    <option value="ALL">Semua Kategori</option>
+                    <option value="Pembelian_Supplier">Pembelian Supplier</option>
+                    <option value="Operasional">Operasional</option>
+                    <option value="Kemasan">Kemasan</option>
+                    <option value="Ongkir">Ongkir</option>
+                    <option value="Lain">Lain</option>
+                  </select>
+                  <input
+                    type="date"
+                    aria-label="Biaya dari tanggal"
+                    value={expDateFrom}
+                    onChange={(e) => setExpDateFrom(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                  />
+                  <input
+                    type="date"
+                    aria-label="Biaya sampai tanggal"
+                    value={expDateTo}
+                    onChange={(e) => setExpDateTo(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                  />
+                  {(expDateFrom || expDateTo) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpDateFrom("");
+                        setExpDateTo("");
+                      }}
+                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                    >
+                      Reset Tgl
+                    </button>
+                  )}
+                </>
+              }
+            />
+          )}
+        </div>
+      )}
 
       {/* TAB 3: ARUS KAS & PIUTANG */}
       {activeTab === "cashflow" && <CashflowTab />}
@@ -519,6 +586,11 @@ export default function FinancePage() {
       <VerifyPaymentModal
         invoice={verifyingInvoice}
         onClose={() => setVerifyingInvoice(null)}
+      />
+
+      <VerifyPoPaymentModal
+        po={verifyingPo}
+        onClose={() => setVerifyingPo(null)}
       />
 
       <ExpenseDetailModal
