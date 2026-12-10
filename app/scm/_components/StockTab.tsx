@@ -3,11 +3,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, PackagePlus } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
 import { useProductsQuery } from "@/lib/api/sales";
 import { useStockAlertsQuery, useStockPreparationMutation } from "@/lib/api/scm";
 import { formatDate } from "@/lib/client/format";
-import { extractErrorMessage, getTodayWib, TableLoadingState } from "./utils";
+import { extractErrorMessage, getTodayWib } from "./utils";
 
 interface StockTabProps {
   canViewSales: boolean;
@@ -75,7 +78,21 @@ export function StockTab({ canViewSales, canEditScm }: StockTabProps) {
   };
 
   if (productsQuery.isLoading || stockAlertsQuery.isLoading) {
-    return <TableLoadingState rows={6} />;
+    return <TableSkeleton rows={6} columns={4} showToolbar />;
+  }
+
+  if (productsQuery.isError || stockAlertsQuery.isError) {
+    return (
+      <QueryErrorState
+        title="Gagal memuat data stok online"
+        message="Tidak dapat mengambil daftar stok produk atau peringatan stok dari server."
+        onRetry={() => {
+          void productsQuery.refetch();
+          void stockAlertsQuery.refetch();
+        }}
+        retrying={productsQuery.isFetching || stockAlertsQuery.isFetching}
+      />
+    );
   }
 
   return (
@@ -207,13 +224,16 @@ export function StockTab({ canViewSales, canEditScm }: StockTabProps) {
             />
           </FormField>
 
-          <button
+          <LoadingButton
             type="submit"
-            disabled={!canEditScm || stockPrepMutation.isPending || !effectiveProdId}
-            className="w-full rounded-lg bg-emerald-900 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-40"
+            variant="primary"
+            loading={stockPrepMutation.isPending}
+            loadingText="Menyimpan..."
+            disabled={!canEditScm || !effectiveProdId}
+            className="w-full py-2.5"
           >
-            {stockPrepMutation.isPending ? "Menyimpan..." : "Simpan Tambahan Stok"}
-          </button>
+            Simpan Tambahan Stok
+          </LoadingButton>
         </form>
       </div>
     </div>

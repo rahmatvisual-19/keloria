@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import {
   ScmMaterial,
@@ -309,162 +311,144 @@ export function MasterTab({
       </div>
 
       {/* Modal Tambah / Edit Bahan Baku */}
-      {matModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-base font-bold text-slate-900">
-                {editingMaterial ? "Edit Bahan Baku" : "Tambah Bahan Baku Baru"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setMatModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveMaterial} className="mt-4 space-y-4">
-              <FormField label="Nama Bahan Baku" required>
-                <input
-                  type="text"
-                  value={matName}
-                  onChange={(e) => setMatName(e.target.value)}
-                  placeholder="Contoh: Daun Kelor Segar"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  required
-                />
-              </FormField>
-              <div className="grid grid-cols-2 gap-3">
-                <FormField label="Satuan" required>
-                  <input
-                    type="text"
-                    value={matUnit}
-                    onChange={(e) => setMatUnit(e.target.value)}
-                    placeholder="kg / pcs / liter"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    required
-                  />
-                </FormField>
-                <FormField label="Harga Default (Rp)" required>
-                  <input
-                    type="number"
-                    min={0}
-                    value={matCost}
-                    onChange={(e) => setMatCost(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
-                    required
-                  />
-                </FormField>
-              </div>
-              {matError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {matError}
-                </div>
-              )}
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setMatModalOpen(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={createMaterialMutation.isPending || updateMaterialMutation.isPending}
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  {createMaterialMutation.isPending || updateMaterialMutation.isPending
-                    ? "Menyimpan..."
-                    : "Simpan Bahan"}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={matModalOpen}
+        onClose={() => setMatModalOpen(false)}
+        title={editingMaterial ? "Edit Bahan Baku" : "Tambah Bahan Baku Baru"}
+        size="md"
+        preventClose={createMaterialMutation.isPending || updateMaterialMutation.isPending}
+      >
+        <form onSubmit={handleSaveMaterial} className="space-y-4">
+          <FormField label="Nama Bahan Baku" required>
+            <input
+              type="text"
+              value={matName}
+              onChange={(e) => setMatName(e.target.value)}
+              placeholder="Contoh: Daun Kelor Segar"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              required
+            />
+          </FormField>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="Satuan" required>
+              <input
+                type="text"
+                value={matUnit}
+                onChange={(e) => setMatUnit(e.target.value)}
+                placeholder="kg / pcs / liter"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                required
+              />
+            </FormField>
+            <FormField label="Harga Default (Rp)" required>
+              <input
+                type="number"
+                min={0}
+                value={matCost}
+                onChange={(e) => setMatCost(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                required
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+          {matError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {matError}
+            </div>
+          )}
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
+              onClick={() => setMatModalOpen(false)}
+              disabled={createMaterialMutation.isPending || updateMaterialMutation.isPending}
+              className="w-full sm:w-auto"
+            >
+              Batal
+            </LoadingButton>
+            <LoadingButton
+              type="submit"
+              variant="primary"
+              loading={createMaterialMutation.isPending || updateMaterialMutation.isPending}
+              loadingText="Menyimpan..."
+              className="w-full sm:w-auto"
+            >
+              Simpan Bahan
+            </LoadingButton>
+          </div>
+        </form>
+      </Modal>
 
       {/* Modal Tambah / Edit Supplier */}
-      {supModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h2 className="text-base font-bold text-slate-900">
-                {editingSupplier ? "Edit Data Supplier" : "Tambah Supplier Baru"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setSupModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveSupplier} className="mt-4 space-y-4">
-              <FormField label="Nama Supplier" required>
-                <input
-                  type="text"
-                  value={supName}
-                  onChange={(e) => setSupName(e.target.value)}
-                  placeholder="Contoh: PT Tani Makmur Sentosa"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  required
-                />
-              </FormField>
-              <div className="grid grid-cols-2 gap-3">
-                <FormField label="Kontak PIC">
-                  <input
-                    type="text"
-                    value={supPic}
-                    onChange={(e) => setSupPic(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </FormField>
-                <FormField label="No. Telepon">
-                  <input
-                    type="text"
-                    value={supPhone}
-                    onChange={(e) => setSupPhone(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </FormField>
-              </div>
-              <FormField label="Alamat Supplier">
-                <textarea
-                  rows={2}
-                  value={supAddress}
-                  onChange={(e) => setSupAddress(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </FormField>
-              {supError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                  {supError}
-                </div>
-              )}
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setSupModalOpen(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={createSupplierMutation.isPending || updateSupplierMutation.isPending}
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  {createSupplierMutation.isPending || updateSupplierMutation.isPending
-                    ? "Menyimpan..."
-                    : "Simpan Supplier"}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={supModalOpen}
+        onClose={() => setSupModalOpen(false)}
+        title={editingSupplier ? "Edit Data Supplier" : "Tambah Supplier Baru"}
+        size="md"
+        preventClose={createSupplierMutation.isPending || updateSupplierMutation.isPending}
+      >
+        <form onSubmit={handleSaveSupplier} className="space-y-4">
+          <FormField label="Nama Supplier" required>
+            <input
+              type="text"
+              value={supName}
+              onChange={(e) => setSupName(e.target.value)}
+              placeholder="Contoh: PT Tani Makmur Sentosa"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              required
+            />
+          </FormField>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="Kontak PIC">
+              <input
+                type="text"
+                value={supPic}
+                onChange={(e) => setSupPic(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </FormField>
+            <FormField label="No. Telepon">
+              <input
+                type="text"
+                value={supPhone}
+                onChange={(e) => setSupPhone(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </FormField>
           </div>
-        </div>
-      )}
+          <FormField label="Alamat Supplier">
+            <textarea
+              rows={2}
+              value={supAddress}
+              onChange={(e) => setSupAddress(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </FormField>
+          {supError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {supError}
+            </div>
+          )}
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
+              onClick={() => setSupModalOpen(false)}
+              disabled={createSupplierMutation.isPending || updateSupplierMutation.isPending}
+              className="w-full sm:w-auto"
+            >
+              Batal
+            </LoadingButton>
+            <LoadingButton
+              type="submit"
+              variant="primary"
+              loading={createSupplierMutation.isPending || updateSupplierMutation.isPending}
+              loadingText="Menyimpan..."
+              className="w-full sm:w-auto"
+            >
+              Simpan Supplier
+            </LoadingButton>
+          </div>
+        </form>
+      </Modal>
 
       <ConfirmDialog
         open={deactivateMaterialTarget !== null}

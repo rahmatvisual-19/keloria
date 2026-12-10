@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { ExternalLink, FileText, X } from "lucide-react";
+import { ExternalLink, FileText } from "lucide-react";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { FinanceInvoiceItem } from "@/lib/api/finance";
@@ -18,17 +20,16 @@ interface InvoiceDetailModalProps {
 export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps) {
   const { showToast } = useToast();
 
-  if (!invoice) return null;
-
-  const isOrderCancelled = invoice.order.order_status === "Dibatalkan";
-  const shippingBilled = invoice.shipping_cost_billed ?? "0.00";
-  const baseBilled = subtractMoney(invoice.total_billed, shippingBilled);
-  const showBreakdown =
-    invoice.invoice_type === "PELUNASAN" || Number(shippingBilled) > 0;
+  const isOrderCancelled = invoice?.order.order_status === "Dibatalkan";
+  const shippingBilled = invoice?.shipping_cost_billed ?? "0.00";
+  const baseBilled = invoice ? subtractMoney(invoice.total_billed, shippingBilled) : "0.00";
+  const showBreakdown = Boolean(
+    invoice && (invoice.invoice_type === "PELUNASAN" || Number(shippingBilled) > 0),
+  );
   const baseBilledLabel =
-    invoice.invoice_type === "PELUNASAN"
+    invoice?.invoice_type === "PELUNASAN"
       ? "Pelunasan Sisa Pesanan (50%)"
-      : invoice.invoice_type === "DP_50"
+      : invoice?.invoice_type === "DP_50"
         ? "Uang Muka Pesanan (DP 50%)"
         : "Subtotal Produk / Pesanan";
 
@@ -41,6 +42,7 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
   };
 
   const handleDownloadPdf = async () => {
+    if (!invoice) return;
     try {
       await openProtectedDocument(
         `/api/v1/finance/invoices/${invoice.invoice_id}/pdf`,
@@ -52,30 +54,46 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-start justify-between border-b border-slate-200 pb-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900">{invoice.invoice_number}</h2>
-              <StatusBadge status={invoice.payment_status} />
-              {isOrderCancelled && <StatusBadge status="Dibatalkan" label="Order Dibatalkan" />}
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              {invoice.order.customer.customer_name} • Order {invoice.order.order_number} • Terbit{" "}
-              {formatDate(invoice.issued_date)}
-            </p>
+    <Modal
+      open={invoice !== null}
+      onClose={onClose}
+      size="xl"
+      title={
+        invoice ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{invoice.invoice_number}</span>
+            <StatusBadge status={invoice.payment_status} />
+            {isOrderCancelled && <StatusBadge status="Dibatalkan" label="Order Dibatalkan" />}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+        ) : (
+          "Detail Invoice"
+        )
+      }
+      subtitle={
+        invoice
+          ? `${invoice.order.customer.customer_name} • Order ${invoice.order.order_number} • Terbit ${formatDate(invoice.issued_date)}`
+          : undefined
+      }
+      footer={
+        <>
+          <LoadingButton
+            variant="secondary"
+            size="sm"
+            icon={<FileText className="h-3.5 w-3.5" />}
+            onClick={handleDownloadPdf}
+            className="w-full sm:w-auto"
           >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs">
+            Unduh PDF Invoice
+          </LoadingButton>
+          <LoadingButton variant="primary" size="sm" onClick={onClose} className="w-full sm:w-auto">
+            Tutup
+          </LoadingButton>
+        </>
+      }
+    >
+      {invoice && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-3">
           <div>
             <p className="text-slate-500">Total Tagihan</p>
             <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
@@ -158,25 +176,8 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
             </div>
           )}
         </div>
-
-        <div className="mt-5 flex justify-end gap-2 border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            Unduh PDF Invoice
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-          >
-            Tutup
-          </button>
         </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 }

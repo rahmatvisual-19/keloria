@@ -5,6 +5,9 @@ import { ShieldAlert } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { TableSkeleton } from "@/components/ui/Skeleton";
+import { Tabs } from "@/components/ui/Tabs";
 import {
   useMaterialsQuery,
   useScmOrdersQuery,
@@ -15,7 +18,6 @@ import { BomPoTab } from "./_components/BomPoTab";
 import { KanbanTab } from "./_components/KanbanTab";
 import { MasterTab } from "./_components/MasterTab";
 import { StockTab } from "./_components/StockTab";
-import { TableLoadingState } from "./_components/utils";
 
 type ScmTab = "kanban" | "bom" | "stock" | "master";
 
@@ -65,34 +67,24 @@ export default function ScmPage() {
         description="Papan status produksi & logistik, kalkulator kebutuhan bahan (BOM), PO supplier, dan pengelolaan stok online."
       />
 
-      <div className="mb-5 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        {(
-          [
-            { id: "kanban", label: "Papan Produksi & Logistik" },
-            { id: "bom", label: "Kalkulator BOM & PO Supplier" },
-            { id: "stock", label: `Stok Online & Alert (${alertCount})` },
-            { id: "master", label: "Bahan Baku & Supplier" },
-          ] as { id: ScmTab; label: string }[]
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-              activeTab === tab.id
-                ? "bg-emerald-900 text-white"
-                : "bg-white text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        activeId={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: "kanban", label: "Papan Produksi & Logistik" },
+          { id: "bom", label: "Kalkulator BOM & PO Supplier" },
+          { id: "stock", label: "Stok Online & Alert", badgeCount: alertCount },
+          { id: "master", label: "Bahan Baku & Supplier" },
+        ]}
+      />
 
       {activeTab === "kanban" && (
         <KanbanTab
           orders={orders}
           isLoading={scmOrdersQuery.isLoading}
+          isError={scmOrdersQuery.isError}
+          isFetching={scmOrdersQuery.isFetching}
+          onRetry={() => void scmOrdersQuery.refetch()}
           canEditScm={canEditScm}
           onGoToBomPo={(orderId) => {
             setBomTargetOrderId(orderId);
@@ -117,7 +109,17 @@ export default function ScmPage() {
 
       {activeTab === "master" &&
         (materialsQuery.isLoading || suppliersQuery.isLoading ? (
-          <TableLoadingState rows={6} />
+          <TableSkeleton rows={6} columns={4} showToolbar />
+        ) : materialsQuery.isError || suppliersQuery.isError ? (
+          <QueryErrorState
+            title="Gagal memuat master SCM"
+            message="Tidak dapat mengambil daftar bahan baku atau supplier dari server."
+            onRetry={() => {
+              void materialsQuery.refetch();
+              void suppliersQuery.refetch();
+            }}
+            retrying={materialsQuery.isFetching || suppliersQuery.isFetching}
+          />
         ) : (
           <MasterTab
             materials={materials}

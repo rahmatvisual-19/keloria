@@ -2,15 +2,13 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Download, Lock } from "lucide-react";
-import { useToast } from "@/components/ui/Toast";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { CardGridSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import { useMonthlyReportQuery } from "@/lib/api/finance";
 import { formatDate, formatRupiah } from "@/lib/client/format";
-import { openProtectedDocument } from "@/lib/client/http";
 import {
-  extractErrorMessage,
   formatExpenseCategoryLabel,
   getCurrentMonthWib,
-  TableLoadingState,
 } from "./utils";
 
 interface MonthlyReportTabProps {
@@ -123,7 +121,16 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
 
         {reportQuery.isLoading ? (
           <div className="mt-5">
-            <TableLoadingState rows={3} />
+            <CardGridSkeleton count={4} columns={4} />
+          </div>
+        ) : reportQuery.isError ? (
+          <div className="mt-5">
+            <QueryErrorState
+              title="Gagal memuat laporan bulanan"
+              message="Tidak dapat mengambil rekap laporan keuangan untuk periode ini."
+              onRetry={() => void reportQuery.refetch()}
+              retrying={reportQuery.isFetching}
+            />
           </div>
         ) : (
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -167,9 +174,9 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
         </div>
         {reportQuery.isLoading ? (
           <div className="p-4">
-            <TableLoadingState rows={4} />
+            <TableSkeleton rows={4} columns={5} />
           </div>
-        ) : transactions.length === 0 ? (
+        ) : reportQuery.isError ? null : transactions.length === 0 ? (
           <p className="p-8 text-center text-xs text-slate-500">
             Belum ada transaksi kas masuk, biaya, atau payroll pada periode {reportMonth}.
           </p>

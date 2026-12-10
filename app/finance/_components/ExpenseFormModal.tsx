@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { X } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import {
   FinanceExpenseItem,
@@ -19,9 +20,10 @@ interface ExpenseFormModalProps {
 }
 
 function ExpenseFormModalBody({
+  open,
   editingExpense,
   onClose,
-}: Omit<ExpenseFormModalProps, "open">) {
+}: ExpenseFormModalProps) {
   const { showToast } = useToast();
   const createMutation = useCreateExpenseMutation();
   const updateMutation = useUpdateExpenseMutation();
@@ -88,22 +90,14 @@ function ExpenseFormModalBody({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-          <h2 className="text-base font-bold text-slate-900">
-            {editingExpense ? "Edit Biaya Operasional" : "Catat Biaya Operasional"}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editingExpense ? "Edit Biaya Operasional" : "Catat Biaya Operasional"}
+      size="md"
+      preventClose={isSaving}
+    >
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <FormField label="Kategori Biaya" required>
               <select
@@ -159,26 +153,27 @@ function ExpenseFormModalBody({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
               onClick={onClose}
               disabled={isSaving}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+              className="w-full sm:w-auto"
             >
               Batal
-            </button>
-            <button
+            </LoadingButton>
+            <LoadingButton
               type="submit"
-              disabled={isSaving}
-              className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              variant="primary"
+              loading={isSaving}
+              loadingText="Menyimpan..."
+              className="w-full sm:w-auto"
             >
-              {isSaving ? "Menyimpan..." : editingExpense ? "Simpan Perubahan" : "Simpan Biaya"}
-            </button>
+              {editingExpense ? "Simpan Perubahan" : "Simpan Biaya"}
+            </LoadingButton>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
