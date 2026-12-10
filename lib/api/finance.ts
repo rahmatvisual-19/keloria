@@ -84,6 +84,16 @@ export interface FinanceExpenseItem {
   purchase_order: {
     po_id: number;
     po_number: string;
+    supplier: {
+      supplier_name: string;
+    };
+    order: {
+      order_id: number;
+      order_number: string;
+      customer: {
+        customer_name: string;
+      };
+    };
   } | null;
 }
 

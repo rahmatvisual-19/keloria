@@ -114,7 +114,6 @@ function ExpenseFormModalBody({
                 <option value="Operasional">Operasional</option>
                 <option value="Kemasan">Kemasan</option>
                 <option value="Ongkir">Ongkir</option>
-                <option value="Pembelian Supplier">Pembelian Supplier</option>
                 <option value="Lain">Lain</option>
               </select>
             </FormField>

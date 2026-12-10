@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ArrowRight, Calculator, FileText } from "lucide-react";
+import { ArrowRight, Building2, Calculator, FileText } from "lucide-react";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
@@ -18,7 +18,7 @@ import {
 } from "@/lib/api/scm";
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { openProtectedDocument } from "@/lib/client/http";
-import { multiplyMoney, toDecimalString } from "@/lib/money";
+import { addMoney, multiplyMoney, toDecimalString } from "@/lib/money";
 import { extractErrorMessage, isEligibleBomOrder, TableLoadingState } from "./utils";
 
 interface BomPoTabProps {
@@ -43,7 +43,7 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
   const [selectedOrderId, setSelectedOrderId] = useState<number>(0);
   const [selectedSupplierId, setSelectedSupplierId] = useState<number>(0);
   const [bomOverrides, setBomOverrides] = useState<
-    Record<number, { qty?: number; unit_cost?: number }>
+    Record<number, { qty?: number; unit_cost?: number; supplier_id?: number }>
   >({});
 
   const effectiveOrderId = useMemo(() => {
@@ -65,39 +65,96 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
     const rows = bomQuery.data?.requirements ?? [];
     return rows.map((r) => {
       const ov = bomOverrides[r.material_id];
+      const chosenSupplierId =
+        ov?.supplier_id && suppliers.some((s) => s.supplier_id === ov.supplier_id)
+          ? ov.supplier_id
+          : effectiveSupplierId;
       return {
         ...r,
         total_qty: ov?.qty !== undefined ? ov.qty : r.total_qty,
         unit_cost: ov?.unit_cost !== undefined ? ov.unit_cost : Number(r.default_cost),
+        supplier_id: chosenSupplierId,
       };
     });
-  }, [bomQuery.data, bomOverrides]);
+  }, [bomQuery.data, bomOverrides, suppliers, effectiveSupplierId]);
+
+  const groupedPoBySupplier = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        supplier: ScmSupplier;
+        items: typeof bomRequirements;
+        totalCost: string;
+      }
+    >();
+
+    for (const row of bomRequirements) {
+      if (row.total_qty <= 0 || row.supplier_id <= 0) continue;
+      const supplier = suppliers.find((s) => s.supplier_id === row.supplier_id);
+      if (!supplier) continue;
+
+      const rowSubtotal = multiplyMoney(toDecimalString(row.unit_cost), row.total_qty);
+      const existing = map.get(supplier.supplier_id);
+      if (existing) {
+        existing.items.push(row);
+        existing.totalCost = addMoney(existing.totalCost, rowSubtotal);
+      } else {
+        map.set(supplier.supplier_id, {
+          supplier,
+          items: [row],
+          totalCost: rowSubtotal,
+        });
+      }
+    }
+
+    return Array.from(map.values());
+  }, [bomRequirements, suppliers]);
+
+  const handleApplyDefaultSupplierToAll = (nextSupplierId: number) => {
+    setSelectedSupplierId(nextSupplierId);
+    setBomOverrides((prev) => {
+      const next = { ...prev };
+      for (const row of bomRequirements) {
+        next[row.material_id] = { ...next[row.material_id], supplier_id: nextSupplierId };
+      }
+      return next;
+    });
+  };
 
   const handleCreateSupplierPo = async () => {
-    if (!effectiveOrderId || !effectiveSupplierId || bomRequirements.length === 0) return;
+    if (!effectiveOrderId || bomRequirements.length === 0) return;
 
-    const validItems = bomRequirements.filter((r) => r.total_qty > 0);
-    if (validItems.length === 0) {
-      showToast("Minimal 1 bahan baku memiliki kuantitas lebih dari 0.", "error");
+    if (groupedPoBySupplier.length === 0) {
+      showToast("Minimal 1 bahan baku memiliki kuantitas > 0 dan supplier tujuan.", "error");
       return;
     }
 
     try {
-      const po = await createPoMutation.mutateAsync({
-        order_id: effectiveOrderId,
-        supplier_id: effectiveSupplierId,
-        items: validItems.map((r) => ({
-          material_id: r.material_id,
-          qty_ordered: r.total_qty,
-          unit: r.unit,
-          package_cost: toDecimalString(r.unit_cost),
-        })),
-      });
+      const createdPos: ScmPurchaseOrder[] = [];
+      let grandTotal = "0.00";
+
+      for (const group of groupedPoBySupplier) {
+        const po = await createPoMutation.mutateAsync({
+          order_id: effectiveOrderId,
+          supplier_id: group.supplier.supplier_id,
+          items: group.items.map((r) => ({
+            material_id: r.material_id,
+            qty_ordered: r.total_qty,
+            unit: r.unit,
+            package_cost: toDecimalString(r.unit_cost),
+          })),
+        });
+        createdPos.push(po);
+        grandTotal = addMoney(grandTotal, po.total_cost);
+      }
+
       setBomOverrides({});
       showToast(
-        `PO Supplier ${po.po_number} dibuat`,
+        createdPos.length === 1
+          ? `PO Supplier ${createdPos[0]!.po_number} dibuat`
+          : `${createdPos.length} PO Supplier berhasil dibuat`,
         "success",
-        `Total pembelian: ${formatRupiah(po.total_cost)}`,
+        `${createdPos.map((p) => p.po_number).join(", ")} • Total: ${formatRupiah(grandTotal)}`,
       );
     } catch (err) {
       showToast(extractErrorMessage(err, "Gagal membuat PO supplier."), "error");
@@ -212,8 +269,8 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
           Kalkulator Kebutuhan Bahan Baku (By Order)
         </h2>
         <p className="mt-1 text-xs text-slate-500">
-          Hanya order B2B dengan DP 50% terverifikasi yang dapat dihitung kebutuhan bahannya. Anda
-          dapat menyesuaikan qty dan harga beli sebelum membuat PO.
+          Pilih order B2B dengan DP 50% terverifikasi, lalu atur supplier tujuan, qty, dan harga
+          beli untuk masing-masing bahan baku. Sistem otomatis mengelompokkan PO per supplier.
         </p>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -239,10 +296,13 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
             </select>
           </FormField>
 
-          <FormField label="Pilih Supplier Tujuan PO">
+          <FormField
+            label="Supplier Default (Terapkan ke Semua Bahan)"
+            hint="Opsional: pilih untuk mengisi supplier semua baris sekaligus, lalu ubah per bahan bila berbeda."
+          >
             <select
               value={effectiveSupplierId}
-              onChange={(e) => setSelectedSupplierId(Number(e.target.value))}
+              onChange={(e) => handleApplyDefaultSupplierToAll(Number(e.target.value))}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               {suppliers.length === 0 ? (
@@ -280,65 +340,139 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
           </p>
         ) : (
           bomRequirements.length > 0 && (
-            <div className="mt-4 overflow-hidden rounded-lg border border-slate-200">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600">
-                  <tr>
-                    <th className="px-4 py-2.5">Bahan Baku</th>
-                    <th className="px-4 py-2.5 text-right">Qty Dipesan (Editable)</th>
-                    <th className="px-4 py-2.5 text-right">Harga/Satuan (Rp)</th>
-                    <th className="px-4 py-2.5 text-right">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {bomRequirements.map((r) => (
-                    <tr key={r.material_id}>
-                      <td className="px-4 py-2.5 font-medium text-slate-900">
-                        {r.material_name} ({r.unit})
-                      </td>
-                      <td className="px-4 py-2 text-right">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min={0.01}
-                          value={r.total_qty}
-                          onChange={(e) => {
-                            const val = Math.max(0, Number(e.target.value) || 0);
-                            setBomOverrides((prev) => ({
-                              ...prev,
-                              [r.material_id]: { ...prev[r.material_id], qty: val },
-                            }));
-                          }}
-                          className="w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-xs tabular-nums"
-                        />
-                      </td>
-                      <td className="px-4 py-2 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          value={r.unit_cost}
-                          onChange={(e) => {
-                            const val = Math.max(0, Number(e.target.value) || 0);
-                            setBomOverrides((prev) => ({
-                              ...prev,
-                              [r.material_id]: { ...prev[r.material_id], unit_cost: val },
-                            }));
-                          }}
-                          className="w-28 rounded-md border border-slate-300 px-2 py-1 text-right text-xs tabular-nums"
-                        />
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {formatRupiah(multiplyMoney(toDecimalString(r.unit_cost), r.total_qty))}
-                      </td>
+            <div className="mt-4 space-y-4">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-2.5">Bahan Baku</th>
+                      <th className="px-4 py-2.5">Supplier Tujuan</th>
+                      <th className="px-4 py-2.5 text-right">Qty Dipesan (Editable)</th>
+                      <th className="px-4 py-2.5 text-right">Harga/Satuan (Rp)</th>
+                      <th className="px-4 py-2.5 text-right">Subtotal</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {bomRequirements.map((r) => {
+                      const isSkipped = r.total_qty <= 0;
+                      return (
+                        <tr
+                          key={r.material_id}
+                          className={isSkipped ? "bg-slate-50/70 opacity-60" : ""}
+                        >
+                          <td className="px-4 py-2.5 font-medium text-slate-900">
+                            <span>
+                              {r.material_name} ({r.unit})
+                            </span>
+                            {isSkipped && (
+                              <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                Dilewati (Qty 0)
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2">
+                            <select
+                              aria-label={`Supplier untuk ${r.material_name}`}
+                              value={r.supplier_id}
+                              onChange={(e) => {
+                                const sid = Number(e.target.value);
+                                setBomOverrides((prev) => ({
+                                  ...prev,
+                                  [r.material_id]: { ...prev[r.material_id], supplier_id: sid },
+                                }));
+                              }}
+                              className="w-full min-w-[180px] rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                            >
+                              {suppliers.length === 0 ? (
+                                <option value={0}>Belum ada supplier</option>
+                              ) : (
+                                suppliers.map((s) => (
+                                  <option key={s.supplier_id} value={s.supplier_id}>
+                                    {s.supplier_name}
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              value={r.total_qty}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setBomOverrides((prev) => ({
+                                  ...prev,
+                                  [r.material_id]: { ...prev[r.material_id], qty: val },
+                                }));
+                              }}
+                              className="w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-xs tabular-nums"
+                            />
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              value={r.unit_cost}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setBomOverrides((prev) => ({
+                                  ...prev,
+                                  [r.material_id]: { ...prev[r.material_id], unit_cost: val },
+                                }));
+                              }}
+                              className="w-28 rounded-md border border-slate-300 px-2 py-1 text-right text-xs tabular-nums"
+                            />
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                            {formatRupiah(multiplyMoney(toDecimalString(r.unit_cost), r.total_qty))}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {groupedPoBySupplier.length > 0 && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
+                  <p className="text-xs font-semibold text-emerald-950">
+                    Ringkasan Pembuatan PO ({groupedPoBySupplier.length} Supplier Tujuan)
+                  </p>
+                  <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {groupedPoBySupplier.map((g) => (
+                      <div
+                        key={g.supplier.supplier_id}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200/80 bg-white px-3 py-2 text-xs shadow-2xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 truncate font-bold text-slate-900">
+                            <Building2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                            <span className="truncate">{g.supplier.supplier_name}</span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {g.items.map((it) => it.material_name).join(", ")}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <span className="inline-block rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                            {g.items.length} item
+                          </span>
+                          <p className="mt-1 font-bold text-slate-900 tabular-nums">
+                            {formatRupiah(g.totalCost)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )
         )}
 
-        {canCreateScm && bomRequirements.length > 0 && effectiveSupplierId > 0 && (
+        {canCreateScm && bomRequirements.length > 0 && groupedPoBySupplier.length > 0 && (
           <div className="mt-4 flex justify-end">
             <button
               type="button"
@@ -346,7 +480,11 @@ export function BomPoTab({ orders, suppliers, canCreateScm, canEditScm }: BomPoT
               onClick={handleCreateSupplierPo}
               className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
-              {createPoMutation.isPending ? "Membuat PO..." : "Buat PO ke Supplier"}
+              {createPoMutation.isPending
+                ? "Membuat PO..."
+                : groupedPoBySupplier.length > 1
+                  ? `Buat ${groupedPoBySupplier.length} PO ke Supplier`
+                  : "Buat PO ke Supplier"}
             </button>
           </div>
         )}
