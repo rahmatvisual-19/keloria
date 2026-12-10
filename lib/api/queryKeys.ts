@@ -15,6 +15,7 @@ export const queryKeys = {
   purchaseOrders: ["scm", "purchase-orders"] as const,
   stockAlerts: ["scm", "stock-alerts"] as const,
   invoices: ["finance", "invoices"] as const,
+  pendingPos: ["finance", "pending-pos"] as const,
   expenses: ["finance", "expenses"] as const,
   cashflow: ["finance", "cashflow"] as const,
   financialReport: (month: string) => ["reports", "financial", month] as const,

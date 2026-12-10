@@ -224,8 +224,13 @@ export async function listScmOrdersService() {
       customer: { select: { customer_id: true, customer_name: true, customer_type: true } },
       items: {
         include: {
-          product: { select: { product_id: true, sku_code: true, product_name: true } },
+          product: {
+            select: { product_id: true, sku_code: true, product_name: true, stock_online: true },
+          },
         },
+      },
+      purchase_orders: {
+        select: { po_id: true, po_number: true, po_status: true },
       },
       invoices: {
         select: {
@@ -246,6 +251,13 @@ export async function listScmOrdersService() {
         ? inv.invoice_type === "PELUNASAN"
         : inv.invoice_type === "FULL",
     );
+    const hasZeroStock = o.items.some((it) => it.product.stock_online <= 0);
+    const hasPo = o.purchase_orders.length > 0;
+    const hasReceivedPo = o.purchase_orders.some(
+      (po) => po.po_status === "Diterima" || po.po_status === "Selesai",
+    );
+    const requiresSupplierPo = o.order_channel === "PO_Besar" && hasZeroStock && !hasReceivedPo;
+
     return {
       order_id: o.order_id,
       order_number: o.order_number,
@@ -257,6 +269,10 @@ export async function listScmOrdersService() {
       quarantine_doc_number: o.quarantine_doc_number,
       tracking_number: o.tracking_number,
       settlement_paid: finalInvoice?.payment_status === "Lunas",
+      has_zero_stock: hasZeroStock,
+      has_po: hasPo,
+      has_received_po: hasReceivedPo,
+      requires_supplier_po: requiresSupplierPo,
       customer: o.customer,
       items: o.items.map((it) => ({
         order_item_id: it.order_item_id,
@@ -358,6 +374,13 @@ export async function listPurchaseOrdersService(query: ListPoQuery) {
         order: { select: { order_id: true, order_number: true } },
         supplier: { select: { supplier_id: true, supplier_name: true } },
         items: { include: { material: { select: { material_name: true } } } },
+        expense: {
+          select: {
+            expense_id: true,
+            expense_date: true,
+            recorder: { select: { full_name: true } },
+          },
+        },
       },
       orderBy: { po_date: "desc" },
       skip,
@@ -369,6 +392,9 @@ export async function listPurchaseOrdersService(query: ListPoQuery) {
   return {
     items: items.map((po) => ({
       ...po,
+      is_paid: po.expense !== null,
+      paid_at: po.expense?.expense_date.toISOString() ?? null,
+      paid_by_name: po.expense?.recorder.full_name ?? null,
       total_cost: toDecimalString(po.total_cost.toString()),
       items: po.items.map((it) => ({
         ...it,
@@ -462,52 +488,39 @@ export async function createPurchaseOrderService(
 export async function updatePoStatusService(
   poId: number,
   input: UpdatePoStatusInput,
-  actorUserId: number,
+  _actorUserId: number,
   actor?: ScmActor,
 ) {
   let supplierName = "";
-  let totalCostStr = "0.00";
 
   const result = await prisma.$transaction(
     async (tx) => {
       const po = await tx.purchaseOrder.findUnique({
         where: { po_id: poId },
-        include: { supplier: true },
+        include: { supplier: true, expense: true },
       });
       if (!po) throw new NotFoundError("PO supplier tidak ditemukan.");
 
       supplierName = po.supplier.supplier_name;
-      totalCostStr = toDecimalString(po.total_cost.toString());
 
       assertValidPoTransition(po.po_status, input.po_status);
+
+      if (input.po_status === "Diterima" && !po.expense) {
+        throw new BadRequestError(
+          "PO supplier belum diverifikasi pembayarannya oleh Finance & Accounting. Unggah bukti bayar dan verifikasi di modul Finance terlebih dahulu.",
+        );
+      }
 
       const updated = await tx.purchaseOrder.update({
         where: { po_id: poId },
         data: { po_status: input.po_status },
       });
 
-      let expenseCreated = false;
-      if (input.po_status === "Diterima") {
-        const existingExpense = await tx.expense.findUnique({ where: { po_id: poId } });
-        if (!existingExpense) {
-          await tx.expense.create({
-            data: {
-              po_id: poId,
-              recorded_by: actorUserId,
-              category: "Pembelian_Supplier",
-              description: `Penerimaan bahan baku ${po.po_number} (${po.supplier.supplier_name})`,
-              amount: po.total_cost,
-            },
-          });
-          expenseCreated = true;
-        }
-      }
-
       return {
         po_id: updated.po_id,
         po_number: updated.po_number,
         po_status: updated.po_status,
-        expense_auto_created: expenseCreated,
+        expense_auto_created: false,
       };
     },
     TX_OPTIONS,
@@ -518,7 +531,7 @@ export async function updatePoStatusService(
     "STATUS_CHANGE",
     result.po_number,
     result.po_status === "Diterima"
-      ? `Menandai PO ${result.po_number} (${supplierName}) Diterima; biaya Pembelian Supplier Rp ${totalCostStr} tercatat otomatis.`
+      ? `Menandai PO ${result.po_number} (${supplierName}) Diterima oleh SCM.`
       : `Menandai PO ${result.po_number} berstatus ${result.po_status}.`,
   );
 
@@ -555,13 +568,31 @@ export async function advanceOrderStatusService(
     async (tx) => {
       const order = await tx.order.findUnique({
         where: { order_id: orderId },
-        include: { invoices: true },
+        include: {
+          invoices: true,
+          items: { include: { product: { select: { stock_online: true } } } },
+          purchase_orders: { select: { po_id: true, po_status: true } },
+        },
       });
       if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
 
       prevStatus = order.order_status;
 
       assertValidOrderTransition(order.order_channel, order.order_status, input.to_status);
+
+      if (order.order_channel === "PO_Besar" && input.to_status === "Produksi") {
+        const hasZeroStock = order.items.some((it) => it.product.stock_online <= 0);
+        const hasReceivedPo = order.purchase_orders.some(
+          (po) => po.po_status === "Diterima" || po.po_status === "Selesai",
+        );
+        if (hasZeroStock && !hasReceivedPo) {
+          throw new BadRequestError(
+            order.purchase_orders.length === 0
+              ? "Pesanan B2B dengan produk stok 0 harus melakukan pembelian bahan baku ke supplier terlebih dahulu di menu Kalkulator BOM & PO Supplier."
+              : "PO Supplier untuk pesanan ini belum Diterima. Selesaikan verifikasi pembayaran di Finance dan tandai PO Diterima sebelum memulai produksi.",
+          );
+        }
+      }
 
       // Guard pengiriman: cek apakah invoice pelunasan (B2B) atau invoice FULL (B2C) sudah Lunas
       const finalInvoice = order.invoices.find((inv) =>

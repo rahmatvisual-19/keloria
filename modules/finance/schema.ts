@@ -25,6 +25,12 @@ export const verifyPaymentSchema = z.object({
   proof_note: z.string().trim().max(500).optional().nullable(),
 });
 
+export const verifyPoPaymentSchema = z.object({
+  payment_date: z.string().trim().optional(),
+  payment_method: z.string().trim().min(2, "Metode pembayaran wajib diisi.").max(60),
+  proof_note: z.string().trim().max(500).optional().nullable(),
+});
+
 export const listExpensesQuerySchema = paginationQuerySchema.extend({
   category: z
     .enum([
@@ -67,6 +73,7 @@ export const financialReportQuerySchema = z.object({
 
 export type ListInvoicesQuery = z.infer<typeof listInvoicesQuerySchema>;
 export type VerifyPaymentInput = z.infer<typeof verifyPaymentSchema>;
+export type VerifyPoPaymentInput = z.infer<typeof verifyPoPaymentSchema>;
 export type ListExpensesQuery = z.infer<typeof listExpensesQuerySchema>;
 export type CreateExpenseInput = z.infer<typeof createExpenseSchema>;
 export type UpdateExpenseInput = z.infer<typeof updateExpenseSchema>;

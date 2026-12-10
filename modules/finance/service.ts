@@ -4,7 +4,7 @@ import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { addMoney, compareMoney, subtractMoney, toDecimalString } from "@/lib/money";
 import { MonthlyFinancialReportData } from "@/lib/pdf/financial-report";
 import { prisma } from "@/lib/prisma";
-import { readProofFile, saveProofFile } from "@/lib/storage";
+import { readPoProofMeta, readProofFile, savePoProofMeta, saveProofFile } from "@/lib/storage";
 
 export interface FinanceActor {
   user_id: number;
@@ -59,6 +59,7 @@ import {
   ListInvoicesQuery,
   UpdateExpenseInput,
   VerifyPaymentInput,
+  VerifyPoPaymentInput,
 } from "./schema";
 
 // ============================================================================
@@ -307,6 +308,141 @@ export async function downloadPaymentProofService(paymentId: number) {
     throw new NotFoundError("Bukti pembayaran tidak ditemukan.");
   }
   return readProofFile(payment.proof_file_path);
+}
+
+// ============================================================================
+// 1B. VERIFIKASI PEMBAYARAN PO SUPPLIER (DARI SCM)
+// ============================================================================
+
+export async function listPendingPurchaseOrdersService() {
+  const rows = await prisma.purchaseOrder.findMany({
+    where: {
+      po_status: "Dipesan",
+      expense: null,
+    },
+    include: {
+      supplier: { select: { supplier_id: true, supplier_name: true } },
+      order: {
+        select: {
+          order_id: true,
+          order_number: true,
+          customer: { select: { customer_name: true } },
+        },
+      },
+      items: {
+        include: {
+          material: { select: { material_name: true } },
+        },
+      },
+    },
+    orderBy: { po_date: "desc" },
+  });
+
+  return rows.map((po) => ({
+    po_id: po.po_id,
+    po_number: po.po_number,
+    po_date: po.po_date.toISOString(),
+    total_cost: toDecimalString(po.total_cost.toString()),
+    po_status: po.po_status,
+    supplier: po.supplier,
+    order: po.order,
+    items: po.items.map((it) => ({
+      po_item_id: it.po_item_id,
+      material_name: it.material.material_name,
+      qty_ordered: Number(it.qty_ordered),
+      unit: it.unit,
+      subtotal_cost: toDecimalString(it.subtotal_cost.toString()),
+    })),
+  }));
+}
+
+export async function verifyPoPaymentService(
+  poId: number,
+  input: VerifyPoPaymentInput,
+  actorUserId: number,
+  proofFile: File | null,
+  actor?: FinanceActor,
+) {
+  if (!proofFile || proofFile.size === 0) {
+    throw new BadRequestError("Bukti pembayaran PO wajib diunggah (.jpg, .jpeg, .png, atau .pdf).");
+  }
+
+  const storedProofKey = await saveProofFile(proofFile);
+  const paymentDate = input.payment_date ? new Date(input.payment_date) : new Date();
+
+  let poNumberForLog = "";
+  let supplierNameForLog = "";
+  let totalCostForLog = "0.00";
+
+  const expense = await prisma.$transaction(
+    async (tx) => {
+      const po = await tx.purchaseOrder.findUnique({
+        where: { po_id: poId },
+        include: {
+          supplier: { select: { supplier_name: true } },
+          order: { select: { order_number: true } },
+          expense: true,
+        },
+      });
+      if (!po) throw new NotFoundError("PO supplier tidak ditemukan.");
+      if (po.po_status !== "Dipesan") {
+        throw new BadRequestError(
+          `Pembayaran hanya dapat diverifikasi untuk PO berstatus Dipesan (status saat ini: ${po.po_status}).`,
+        );
+      }
+      if (po.expense) {
+        throw new BadRequestError(`PO ${po.po_number} sudah diverifikasi pembayarannya.`);
+      }
+
+      poNumberForLog = po.po_number;
+      supplierNameForLog = po.supplier.supplier_name;
+      totalCostForLog = toDecimalString(po.total_cost.toString());
+
+      return tx.expense.create({
+        data: {
+          po_id: po.po_id,
+          recorded_by: actorUserId,
+          expense_date: paymentDate,
+          category: "Pembelian_Supplier",
+          description: `Pembayaran PO ${po.po_number} (${po.supplier.supplier_name}) — Order ${po.order.order_number}${input.proof_note ? ` • ${input.proof_note}` : ""}`,
+          amount: po.total_cost,
+        },
+      });
+    },
+    TX_OPTIONS,
+  );
+
+  await savePoProofMeta({
+    po_id: poId,
+    proof_file_path: storedProofKey,
+    payment_method: input.payment_method,
+    proof_note: input.proof_note ?? null,
+    payment_date: paymentDate.toISOString(),
+    verified_by_name: actor?.full_name ?? "Finance",
+  });
+
+  await safeRecordFinanceActivity(
+    actor,
+    "CREATE",
+    poNumberForLog,
+    `Memverifikasi pembayaran PO ${poNumberForLog} (${supplierNameForLog}) Rp ${totalCostForLog} via ${input.payment_method}.`,
+  );
+
+  return {
+    expense_id: expense.expense_id,
+    po_id: poId,
+    po_number: poNumberForLog,
+    amount: totalCostForLog,
+    proof_file_path: storedProofKey,
+  };
+}
+
+export async function downloadPoProofService(poId: number) {
+  const meta = await readPoProofMeta(poId);
+  if (!meta || !meta.proof_file_path) {
+    throw new NotFoundError("Bukti pembayaran PO tidak ditemukan.");
+  }
+  return readProofFile(meta.proof_file_path);
 }
 
 // ============================================================================

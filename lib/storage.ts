@@ -228,3 +228,52 @@ export async function readProofFile(storedKey: string): Promise<{
 
   return readFromSupabaseStorage(storedKey);
 }
+
+export interface PoPaymentProofMeta {
+  po_id: number;
+  proof_file_path: string;
+  payment_method: string;
+  proof_note: string | null;
+  payment_date: string;
+  verified_by_name: string;
+}
+
+/**
+ * Menyimpan metadata bukti pembayaran PO Supplier ke storage yang sama dengan bukti bayar.
+ */
+export async function savePoProofMeta(meta: PoPaymentProofMeta): Promise<void> {
+  const { storageDriver, uploadDir } = getEnv();
+  const fileName = `po-proof-${meta.po_id}.json`;
+  const buffer = Buffer.from(JSON.stringify(meta), "utf-8");
+
+  if (storageDriver === "local") {
+    const baseDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), uploadDir);
+    await fs.mkdir(baseDir, { recursive: true });
+    const fullPath = path.resolve(/*turbopackIgnore: true*/ baseDir, fileName);
+    await fs.writeFile(fullPath, buffer);
+    return;
+  }
+
+  await saveToSupabaseStorage(`proofs/${fileName}`, buffer, "application/json");
+}
+
+/**
+ * Membaca metadata bukti pembayaran PO Supplier (mengembalikan null jika belum ada).
+ */
+export async function readPoProofMeta(poId: number): Promise<PoPaymentProofMeta | null> {
+  const { storageDriver } = getEnv();
+  const fileName = `po-proof-${poId}.json`;
+
+  try {
+    if (storageDriver === "local") {
+      const fullPath = resolveSafeUploadPath(fileName);
+      const raw = await fs.readFile(fullPath, "utf-8");
+      return JSON.parse(raw) as PoPaymentProofMeta;
+    }
+
+    const res = await readFromSupabaseStorage(`proofs/${fileName}`);
+    return JSON.parse(res.buffer.toString("utf-8")) as PoPaymentProofMeta;
+  } catch {
+    return null;
+  }
+}
