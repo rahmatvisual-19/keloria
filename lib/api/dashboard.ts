@@ -104,6 +104,35 @@ export function useDashboardData(attendanceMonth: string) {
     (canViewFinance && cashflowQuery.isLoading) ||
     (canViewHr && employeesQuery.isLoading);
 
+  const hasQueryError =
+    (canViewSales && (ordersQuery.isError || productsQuery.isError)) ||
+    (canViewScm && stockAlertsQuery.isError) ||
+    (canViewFinance && cashflowQuery.isError) ||
+    (canViewHr && employeesQuery.isError) ||
+    (isAuthenticated && isOwner && salesDashboardQuery.isError) ||
+    (isAuthenticated && myAttendanceQuery.isError);
+
+  const isRefetching =
+    ordersQuery.isFetching ||
+    productsQuery.isFetching ||
+    stockAlertsQuery.isFetching ||
+    cashflowQuery.isFetching ||
+    employeesQuery.isFetching ||
+    salesDashboardQuery.isFetching ||
+    myAttendanceQuery.isFetching;
+
+  const refetchAll = () => {
+    if (canViewSales) {
+      void ordersQuery.refetch();
+      void productsQuery.refetch();
+    }
+    if (canViewScm) void stockAlertsQuery.refetch();
+    if (canViewFinance) void cashflowQuery.refetch();
+    if (canViewHr) void employeesQuery.refetch();
+    if (isAuthenticated && isOwner) void salesDashboardQuery.refetch();
+    if (isAuthenticated) void myAttendanceQuery.refetch();
+  };
+
   return {
     sessionUser,
     isAuthLoading,
@@ -121,6 +150,9 @@ export function useDashboardData(attendanceMonth: string) {
     isKpiLoading,
     isChartLoading: isAuthLoading || (isOwner && salesDashboardQuery.isLoading),
     myAttendanceQuery,
+    hasQueryError,
+    isRefetching,
+    refetchAll,
   };
 }
 

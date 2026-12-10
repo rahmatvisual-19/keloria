@@ -11,6 +11,7 @@ import {
   LogIn,
   LogOut,
   Package,
+  RefreshCw,
   ShoppingBag,
   TrendingUp,
   Users,
@@ -27,8 +28,9 @@ import {
   YAxis,
 } from "recharts";
 import { AppLayout } from "@/components/layouts/AppLayout";
+import { LoadingButton } from "@/components/ui/LoadingButton";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { CardGridSkeleton, Skeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import { useClockInMutation, useClockOutMutation } from "@/lib/api/attendance";
@@ -96,6 +98,9 @@ export default function DashboardPage() {
     isKpiLoading,
     isChartLoading,
     myAttendanceQuery,
+    hasQueryError,
+    isRefetching,
+    refetchAll,
   } = useDashboardData(attendanceMonth);
 
   const clockInMutation = useClockInMutation();
@@ -192,6 +197,29 @@ export default function DashboardPage() {
         }
       />
 
+      {/* Banner Error Sebagian Data Dasbor */}
+      {hasQueryError && (
+        <div className="mb-6 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-xs text-red-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>
+              Sebagian data dasbor gagal dimuat dari server. Periksa koneksi lalu coba muat ulang.
+            </span>
+          </div>
+          <LoadingButton
+            variant="secondary"
+            size="sm"
+            loading={isRefetching}
+            loadingText="Memuat ulang..."
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={refetchAll}
+            className="shrink-0"
+          >
+            Muat Ulang
+          </LoadingButton>
+        </div>
+      )}
+
       {/* Banner Alert Stock jika ada produk <= batas minimum */}
       {permissions.canViewScm && metrics.lowStockCount > 0 && (
         <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -262,30 +290,30 @@ export default function DashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {canQuickClockIn && (
-            <button
+            <LoadingButton
               type="button"
-              disabled={clockInMutation.isPending || locatingAction === "in"}
+              size="sm"
+              variant="primary"
+              loading={clockInMutation.isPending || locatingAction === "in"}
+              loadingText={locatingAction === "in" ? "Mengambil lokasi..." : "Mencatat..."}
+              icon={<LogIn className="h-3.5 w-3.5" />}
               onClick={handleQuickClockIn}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
-              <LogIn className="h-3.5 w-3.5" />
-              {locatingAction === "in" || clockInMutation.isPending
-                ? "Mencatat..."
-                : "Absen Masuk"}
-            </button>
+              Absen Masuk
+            </LoadingButton>
           )}
           {canQuickClockOut && (
-            <button
+            <LoadingButton
               type="button"
-              disabled={clockOutMutation.isPending || locatingAction === "out"}
+              size="sm"
+              variant="amber"
+              loading={clockOutMutation.isPending || locatingAction === "out"}
+              loadingText={locatingAction === "out" ? "Mengambil lokasi..." : "Mencatat..."}
+              icon={<LogOut className="h-3.5 w-3.5" />}
               onClick={handleQuickClockOut}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              {locatingAction === "out" || clockOutMutation.isPending
-                ? "Mencatat..."
-                : "Absen Pulang"}
-            </button>
+              Absen Pulang
+            </LoadingButton>
           )}
           <Link
             href="/absensi"
@@ -299,14 +327,8 @@ export default function DashboardPage() {
 
       {/* Kartu KPI Utama (disesuaikan per Role & Izin) */}
       {isKpiLoading ? (
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div key={idx} className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-              <Skeleton className="h-4 w-28" />
-              <Skeleton className="mt-3 h-7 w-32" />
-              <Skeleton className="mt-2 h-3.5 w-40" />
-            </div>
-          ))}
+        <div className="mb-6">
+          <CardGridSkeleton count={4} columns={4} />
         </div>
       ) : hideMoney ? (
         <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -544,13 +566,13 @@ export default function DashboardPage() {
               </Link>
             </div>
             {isChartLoading ? (
-              <Skeleton className="h-72 w-full" />
+              <Skeleton className="h-64 w-full sm:h-72" />
             ) : metrics.chartData.length === 0 ? (
-              <div className="flex h-72 items-center justify-center rounded-lg border border-dashed border-slate-200 text-xs text-slate-500">
+              <div className="flex h-64 items-center justify-center rounded-lg border border-dashed border-slate-200 text-xs text-slate-500 sm:h-72">
                 Belum ada transaksi penjualan pada 6 bulan terakhir untuk ditampilkan di grafik.
               </div>
             ) : (
-              <div className="h-72 w-full">
+              <div className="h-64 w-full sm:h-72">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={metrics.chartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />

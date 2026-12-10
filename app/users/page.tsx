@@ -13,7 +13,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserCog,
-  X,
 } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
@@ -22,8 +21,13 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { EmployeeFormModal, EmployeeFormValues } from "@/components/ui/EmployeeFormModal";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { QueryErrorState } from "@/components/ui/QueryErrorState";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import {
   ApiAuditLogsPayload,
@@ -428,42 +432,19 @@ export default function UsersPage() {
         }
       />
 
-      <div className="mb-5 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab("users")}
-          className={`rounded-lg px-3.5 py-2 text-sm font-medium ${
-            activeTab === "users"
-              ? "bg-emerald-900 text-white"
-              : "bg-white text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          Manajemen Akun ({users.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("rbac")}
-          className={`rounded-lg px-3.5 py-2 text-sm font-medium ${
-            activeTab === "rbac"
-              ? "bg-emerald-900 text-white"
-              : "bg-white text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          Hak Akses Role &amp; User
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("logs")}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium ${
-            activeTab === "logs"
-              ? "bg-emerald-900 text-white"
-              : "bg-white text-slate-700 hover:bg-slate-100"
-          }`}
-        >
-          <Activity className="h-4 w-4" />
-          Log Aktivitas &amp; Sesi
-        </button>
-      </div>
+      <Tabs
+        activeId={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: "users", label: "Manajemen Akun", badgeCount: users.length },
+          { id: "rbac", label: "Hak Akses Role & User" },
+          {
+            id: "logs",
+            label: "Log Aktivitas & Sesi",
+            icon: <Activity className="h-4 w-4" />,
+          },
+        ]}
+      />
 
       {activeTab === "users" && (
         <DataTable
@@ -472,14 +453,28 @@ export default function UsersPage() {
           rowKey={(u) => u.user_id}
           searchPlaceholder="Cari nama atau username..."
           searchKeys={(u) => `${u.full_name} ${u.username} ${u.role_name}`}
-          emptyTitle={usersQuery.isLoading ? "Memuat pengguna..." : "Belum ada pengguna"}
+          loading={usersQuery.isLoading}
+          error={usersQuery.isError ? "Gagal memuat daftar pengguna dari server." : null}
+          onRetry={() => void usersQuery.refetch()}
+          retrying={usersQuery.isFetching}
+          emptyTitle="Belum ada pengguna"
         />
       )}
 
       {activeTab === "rbac" && (
         <div className="space-y-6">
           {/* 1. Matriks role_permissions */}
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          {roleMatrixQuery.isLoading ? (
+            <TableSkeleton rows={4} columns={5} />
+          ) : roleMatrixQuery.isError ? (
+            <QueryErrorState
+              title="Gagal memuat matriks hak akses"
+              message="Tidak dapat mengambil daftar role dan izin modul dari server."
+              onRetry={() => void roleMatrixQuery.refetch()}
+              retrying={roleMatrixQuery.isFetching}
+            />
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
             <div className="border-b border-slate-200 bg-slate-50/70 px-5 py-4">
               <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <ShieldCheck className="h-4 w-4 text-emerald-700" />
@@ -582,6 +577,7 @@ export default function UsersPage() {
               </table>
             </div>
           </div>
+          )}
 
           {/* 2. Panel user_permissions (Izin Khusus Per Individu) */}
           {selectedOverrideUser && (
@@ -756,7 +752,11 @@ export default function UsersPage() {
               rowKey={(l) => l.log_id}
               searchPlaceholder="Cari pengguna, referensi, atau keterangan..."
               searchKeys={(l) => `${l.actor_name} ${l.entity_ref} ${l.description} ${l.module_code}`}
-              emptyTitle={auditLogsQuery.isLoading ? "Memuat log..." : "Belum ada aktivitas"}
+              loading={auditLogsQuery.isLoading}
+              error={auditLogsQuery.isError ? "Gagal memuat log aktivitas dari server." : null}
+              onRetry={() => void auditLogsQuery.refetch()}
+              retrying={auditLogsQuery.isFetching}
+              emptyTitle="Belum ada aktivitas"
               filters={
                 <>
                   <select
@@ -807,6 +807,10 @@ export default function UsersPage() {
               rowKey={(s) => s.session_id}
               searchPlaceholder="Cari username atau ID sesi..."
               searchKeys={(s) => `${s.session_id} ${s.username} ${s.full_name}`}
+              loading={auditLogsQuery.isLoading}
+              error={auditLogsQuery.isError ? "Gagal memuat riwayat sesi dari server." : null}
+              onRetry={() => void auditLogsQuery.refetch()}
+              retrying={auditLogsQuery.isFetching}
             />
           </div>
         </div>
@@ -816,6 +820,7 @@ export default function UsersPage() {
         open={modalMode !== null}
         mode={modalMode ?? "create"}
         isOwner={true}
+        loading={createUserMut.isPending || updateUserMut.isPending}
         initialUser={editingUser}
         existingUsernames={users.map((u) => u.username)}
         onSubmit={handleSaveUser}
@@ -826,66 +831,61 @@ export default function UsersPage() {
       />
 
       {/* Modal Reset Kata Sandi */}
-      {resetTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Reset Kata Sandi</h2>
-                <p className="text-xs text-slate-500">
-                  {resetTarget.full_name} (@{resetTarget.username})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetTarget(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleResetPassword} className="mt-4 space-y-4">
-              <FormField label="Kata Sandi Baru" required hint="Minimal 8 karakter">
-                <div className="relative">
-                  <input
-                    type={showNewPass ? "text" : "password"}
-                    value={newPassword}
-                    minLength={8}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Minimal 8 karakter"
-                    className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPass((p) => !p)}
-                    aria-label={showNewPass ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  >
-                    {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </FormField>
-              <div className="flex justify-end gap-2 pt-2">
+      <Modal
+        open={resetTarget !== null}
+        onClose={() => setResetTarget(null)}
+        title="Reset Kata Sandi"
+        subtitle={
+          resetTarget ? `${resetTarget.full_name} (@${resetTarget.username})` : undefined
+        }
+        size="md"
+        preventClose={resetPasswordMut.isPending}
+      >
+        {resetTarget && (
+          <form onSubmit={handleResetPassword} className="space-y-4">
+            <FormField label="Kata Sandi Baru" required hint="Minimal 8 karakter">
+              <div className="relative">
+                <input
+                  type={showNewPass ? "text" : "password"}
+                  value={newPassword}
+                  minLength={8}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimal 8 karakter"
+                  className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-10 text-sm"
+                  required
+                />
                 <button
                   type="button"
-                  onClick={() => setResetTarget(null)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+                  onClick={() => setShowNewPass((p) => !p)}
+                  aria-label={showNewPass ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={resetPasswordMut.isPending}
-                  className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                >
-                  {resetPasswordMut.isPending ? "Menyimpan..." : "Simpan Sandi Baru"}
+                  {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </FormField>
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:justify-end">
+              <LoadingButton
+                variant="secondary"
+                onClick={() => setResetTarget(null)}
+                disabled={resetPasswordMut.isPending}
+                className="w-full sm:w-auto"
+              >
+                Batal
+              </LoadingButton>
+              <LoadingButton
+                type="submit"
+                variant="primary"
+                loading={resetPasswordMut.isPending}
+                loadingText="Menyimpan..."
+                className="w-full sm:w-auto"
+              >
+                Simpan Sandi Baru
+              </LoadingButton>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={Boolean(toggleTarget)}
@@ -899,6 +899,7 @@ export default function UsersPage() {
         }
         confirmLabel={toggleTarget?.status === "Aktif" ? "Ya, Nonaktifkan" : "Ya, Aktifkan"}
         danger={toggleTarget?.status === "Aktif"}
+        loading={updateUserMut.isPending}
         onConfirm={confirmToggleStatus}
         onClose={() => setToggleTarget(null)}
       />

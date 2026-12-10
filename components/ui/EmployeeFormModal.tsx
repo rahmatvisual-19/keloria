@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Eye, EyeOff, X } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
+import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { EmploymentType, PayScheme, RoleName, UserStatus } from "@/lib/types/domain";
 
 export interface EmployeeModalUser {
@@ -37,6 +39,7 @@ interface EmployeeFormModalProps {
   mode: "create" | "edit";
   isOwner: boolean;
   canManageSalary?: boolean;
+  loading?: boolean;
   initialUser?: EmployeeModalUser | null;
   existingUsernames: string[];
   onSubmit: (values: EmployeeFormValues) => void;
@@ -47,14 +50,16 @@ const OWNER_ROLES: RoleName[] = ["Owner", "Manager/SDM", "Pegawai", "Anak PKL"];
 const MANAGER_ROLES: RoleName[] = ["Pegawai", "Anak PKL"];
 
 function EmployeeFormBody({
+  open,
   mode,
   isOwner,
   canManageSalary,
+  loading = false,
   initialUser,
   existingUsernames,
   onSubmit,
   onClose,
-}: Omit<EmployeeFormModalProps, "open">) {
+}: EmployeeFormModalProps) {
   const isEdit = mode === "edit" && Boolean(initialUser);
   const allowSalary = canManageSalary ?? isOwner;
 
@@ -148,37 +153,30 @@ function EmployeeFormBody({
     });
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
-              {mode === "create"
-                ? isOwner
-                  ? "Tambah Pengguna / Pegawai Baru"
-                  : "Tambah Pegawai / Anak PKL (Delegasi SDM)"
-                : `Edit Data Pekerja — ${initialUser?.full_name ?? ""}`}
-            </h2>
-            {!isOwner && mode === "create" && (
-              <p className="mt-0.5 text-xs text-slate-500">
-                {allowSalary
-                  ? "Role dibatasi ke Pegawai / Anak PKL. Anda dapat langsung mengatur skema upah & gaji pokok."
-                  : "Role dibatasi ke Pegawai / Anak PKL; gaji pokok diatur belakangan oleh Owner."}
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-            aria-label="Tutup modal"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+  const modalTitle =
+    mode === "create"
+      ? isOwner
+        ? "Tambah Pengguna / Pegawai Baru"
+        : "Tambah Pegawai / Anak PKL (Delegasi SDM)"
+      : `Edit Data Pekerja — ${initialUser?.full_name ?? ""}`;
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+  const modalSubtitle =
+    !isOwner && mode === "create"
+      ? allowSalary
+        ? "Role dibatasi ke Pegawai / Anak PKL. Anda dapat langsung mengatur skema upah & gaji pokok."
+        : "Role dibatasi ke Pegawai / Anak PKL; gaji pokok diatur belakangan oleh Owner."
+      : undefined;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={modalTitle}
+      subtitle={modalSubtitle}
+      size="lg"
+      preventClose={loading}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField label="Nama Lengkap" required>
               <input
@@ -321,24 +319,27 @@ function EmployeeFormBody({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
-            <button
-              type="button"
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+            <LoadingButton
+              variant="secondary"
               onClick={onClose}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              disabled={loading}
+              className="w-full sm:w-auto"
             >
               Batal
-            </button>
-            <button
+            </LoadingButton>
+            <LoadingButton
               type="submit"
-              className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+              variant="primary"
+              loading={loading}
+              loadingText="Menyimpan..."
+              className="w-full sm:w-auto"
             >
               {mode === "create" ? "Simpan Pengguna" : "Simpan Perubahan"}
-            </button>
+            </LoadingButton>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
