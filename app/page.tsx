@@ -6,6 +6,8 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarCheck,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Factory,
   LogIn,
@@ -81,6 +83,7 @@ export default function DashboardPage() {
   const { showToast } = useToast();
   const [attendanceMonth, setAttendanceMonth] = useState("");
   const [locatingAction, setLocatingAction] = useState<"in" | "out" | null>(null);
+  const [showAllLowStock, setShowAllLowStock] = useState(false);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -222,32 +225,93 @@ export default function DashboardPage() {
 
       {/* Banner Alert Stock jika ada produk <= batas minimum */}
       {permissions.canViewScm && metrics.lowStockCount > 0 && (
-        <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-            <div>
-              <p className="text-sm font-semibold text-amber-950">
-                Peringatan Stok Online ({metrics.lowStockCount} produk mencapai/di bawah batas
-                minimum)
-              </p>
-              <p className="mt-0.5 text-xs text-amber-800">
-                {metrics.lowStockItems
-                  .map(
-                    (p) =>
-                      `${p.product_name}${p.variant_size ? ` ${p.variant_size}` : ""} (stok: ${p.stock_online}, min: ${p.min_stock_threshold})`,
-                  )
-                  .join(" • ")}
-              </p>
+        <section
+          aria-label="Peringatan Stok Online"
+          className="mb-6 rounded-xl border border-amber-200/90 bg-white p-4 shadow-xs"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">Peringatan Stok Online</h2>
+                  <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 tabular-nums">
+                    {metrics.lowStockCount} produk
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Produk mencapai atau berada di bawah batas stok minimum.
+                </p>
+              </div>
             </div>
+
+            <Link
+              href="/scm?tab=stock"
+              className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-amber-800 sm:w-auto"
+            >
+              Kelola Stok SCM
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
-          <Link
-            href="/scm"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800"
-          >
-            Kelola Stok SCM
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
+
+          <div className="mt-3.5 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {(showAllLowStock ? metrics.lowStockItems : metrics.lowStockItems.slice(0, 6)).map(
+              (p) => {
+                const isOutOfStock = p.stock_online <= 0;
+                return (
+                  <div
+                    key={p.product_id}
+                    className="flex items-center justify-between gap-2.5 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-slate-900">
+                        {p.product_name}
+                        {p.variant_size ? (
+                          <span className="text-slate-500"> ({p.variant_size})</span>
+                        ) : null}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                        isOutOfStock
+                          ? "bg-red-100 text-red-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {isOutOfStock
+                        ? `Habis (0/${p.min_stock_threshold})`
+                        : `${p.stock_online}/${p.min_stock_threshold}`}
+                    </span>
+                  </div>
+                );
+              },
+            )}
+          </div>
+
+          {metrics.lowStockItems.length > 6 && (
+            <div className="mt-2.5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowAllLowStock((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 hover:text-amber-950"
+              >
+                {showAllLowStock ? (
+                  <>
+                    Tampilkan lebih sedikit
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Lihat semua ({metrics.lowStockItems.length} produk)
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </section>
       )}
 
       {/* Kartu Pintasan Cepat Absensi Hari Ini (Semua Role) */}
