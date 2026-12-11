@@ -137,7 +137,7 @@ Semua perubahan database **harus diselesaikan di Fase R0** oleh satu orang sebel
 
 ## BAGIAN 3 — Tahapan Pengerjaan Per Fase / Per Modul
 
-### FASE R0 — Skema Database & Komponen `DataTable` Go-To Page *(Prasyarat)*
+### FASE R0 — Skema Database & Komponen `DataTable` Go-To Page *(SELESAI)*
 1. **Update `prisma/schema.prisma`:**
    - Tambahkan `orders.shipped_at` beserta index dan model `WhatsAppLog` (`whatsapp_logs`).
    - Jalankan `npx prisma db push` ke Supabase dan `npx prisma generate`.
