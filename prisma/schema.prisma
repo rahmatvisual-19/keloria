@@ -189,6 +189,7 @@ model User {
   expenses_recorded   Expense[]
   attendances         Attendance[]     @relation("AttendanceEmployee")
   attendances_marked  Attendance[]     @relation("AttendanceRecorder")
+  whatsapp_logs       WhatsAppLog[]
 
   @@index([role_id])
   @@index([status])
@@ -338,6 +339,7 @@ model Order {
   tracking_number       String?       @db.VarChar(100)
   quarantine_doc_number String?       @db.VarChar(100)
   order_status          OrderStatus   @default(Menunggu_Pembayaran)
+  shipped_at            DateTime?
   created_at            DateTime      @default(now())
   updated_at            DateTime      @updatedAt
 
@@ -347,12 +349,14 @@ model Order {
   status_logs     OrderStatusLog[]
   purchase_orders PurchaseOrder[]
   invoices        Invoice[]
+  whatsapp_logs   WhatsAppLog[]
 
   @@index([customer_id])
   @@index([created_by])
   @@index([order_date])
   @@index([order_channel])
   @@index([order_status])
+  @@index([order_status, shipped_at])
   @@map("orders")
 }
 
@@ -498,8 +502,9 @@ model Invoice {
   created_at           DateTime      @default(now())
   updated_at           DateTime      @updatedAt
 
-  order    Order            @relation(fields: [order_id], references: [order_id], onDelete: Restrict)
-  payments InvoicePayment[]
+  order         Order            @relation(fields: [order_id], references: [order_id], onDelete: Restrict)
+  payments      InvoicePayment[]
+  whatsapp_logs WhatsAppLog[]
 
   @@index([order_id])
   @@index([invoice_type])
@@ -606,4 +611,33 @@ model AttendanceSetting {
   updated_at                    DateTime @updatedAt
 
   @@map("attendance_settings")
+}
+
+// ============================================================================
+// 8. LOG NOTIFIKASI WHATSAPP BISNIS KELORIA
+// ============================================================================
+
+model WhatsAppLog {
+  wa_log_id         Int      @id @default(autoincrement())
+  order_id          Int?
+  invoice_id        Int?
+  recipient_name    String   @db.VarChar(150)
+  recipient_phone   String   @db.VarChar(30)
+  event_type        String   @db.VarChar(50)
+  message_text      String   @db.Text
+  send_mode         String   @db.VarChar(20)
+  delivery_status   String   @db.VarChar(20)
+  provider_response String?  @db.VarChar(500)
+  triggered_by      Int?
+  created_at        DateTime @default(now())
+
+  order   Order?   @relation(fields: [order_id], references: [order_id], onDelete: Restrict)
+  invoice Invoice? @relation(fields: [invoice_id], references: [invoice_id], onDelete: Restrict)
+  actor   User?    @relation(fields: [triggered_by], references: [user_id], onDelete: Restrict)
+
+  @@index([order_id])
+  @@index([invoice_id])
+  @@index([event_type])
+  @@index([created_at])
+  @@map("whatsapp_logs")
 }

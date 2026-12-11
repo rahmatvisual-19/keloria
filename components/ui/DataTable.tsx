@@ -46,6 +46,7 @@ export function DataTable<T>({
 }: DataTableProps<T>) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [jumpInput, setJumpInput] = useState("");
 
   const filtered = useMemo(() => {
     if (!query.trim() || !searchKeys) return data;
@@ -57,6 +58,14 @@ export function DataTable<T>({
   const currentPage = Math.min(page, totalPages);
   const startIdx = (currentPage - 1) * pageSize;
   const pagedRows = filtered.slice(startIdx, startIdx + pageSize);
+
+  const applyPageJump = () => {
+    const parsed = Number(jumpInput.trim());
+    if (!Number.isFinite(parsed) || jumpInput.trim() === "") return;
+    const clamped = Math.min(totalPages, Math.max(1, Math.trunc(parsed)));
+    setPage(clamped);
+    setJumpInput("");
+  };
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -161,7 +170,7 @@ export function DataTable<T>({
             Menampilkan {filtered.length === 0 ? 0 : startIdx + 1}–
             {Math.min(startIdx + pageSize, filtered.length)} dari {filtered.length} data
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
             <button
               type="button"
               onClick={() => setPage((p) => Math.max(1, p - 1))}
@@ -183,6 +192,34 @@ export function DataTable<T>({
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
+            <div className="ml-1 flex items-center gap-1 border-l border-slate-200 pl-2">
+              <span className="text-[11px] text-slate-500">Ke hal</span>
+              <input
+                type="number"
+                min={1}
+                max={totalPages}
+                value={jumpInput}
+                onChange={(e) => setJumpInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    applyPageJump();
+                  }
+                }}
+                placeholder={String(currentPage)}
+                disabled={totalPages <= 1}
+                aria-label="Nomor halaman tujuan"
+                className="w-12 rounded-md border border-slate-300 bg-white px-1.5 py-1 text-center text-xs text-slate-800 tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
+              />
+              <button
+                type="button"
+                onClick={applyPageJump}
+                disabled={totalPages <= 1 || jumpInput.trim() === ""}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Go
+              </button>
+            </div>
           </div>
         </div>
       )}
