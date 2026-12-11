@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { Suspense, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
@@ -21,8 +22,12 @@ import { StockTab } from "./_components/StockTab";
 
 type ScmTab = "kanban" | "bom" | "stock" | "master";
 
-export default function ScmPage() {
+function ScmPageContent() {
   const { can } = useAuthSession();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const initialTab: ScmTab =
+    tabParam === "bom" || tabParam === "stock" || tabParam === "master" ? tabParam : "kanban";
 
   const canViewScm = can("SCM", "view");
   const canCreateScm = can("SCM", "create");
@@ -30,7 +35,7 @@ export default function ScmPage() {
   const canDeleteScm = can("SCM", "delete");
   const canViewSales = can("SALES", "view");
 
-  const [activeTab, setActiveTab] = useState<ScmTab>("kanban");
+  const [activeTab, setActiveTab] = useState<ScmTab>(initialTab);
   const [bomTargetOrderId, setBomTargetOrderId] = useState<number | null>(null);
 
   const scmOrdersQuery = useScmOrdersQuery(canViewScm);
@@ -130,5 +135,13 @@ export default function ScmPage() {
           />
         ))}
     </AppLayout>
+  );
+}
+
+export default function ScmPage() {
+  return (
+    <Suspense fallback={null}>
+      <ScmPageContent />
+    </Suspense>
   );
 }
