@@ -7,6 +7,7 @@ import {
   resolvePaymentScheme,
   shouldRestoreOnlineStockOnCancel,
 } from "./rules";
+import { createCustomerSchema, createOrderSchema, updateCustomerSchema } from "./schema";
 
 describe("Aturan Bisnis Modul Sales (modules/sales/rules.ts)", () => {
   it("menghitung subtotal snapshot, total order, dan Invoice DP 50% otomatis untuk PO Besar (B2B)", () => {
@@ -55,5 +56,67 @@ describe("Aturan Bisnis Modul Sales (modules/sales/rules.ts)", () => {
     expect(shouldRestoreOnlineStockOnCancel("Online", "Packing")).toBe(true);
     expect(shouldRestoreOnlineStockOnCancel("PO_Besar", "Produksi")).toBe(false);
     expect(shouldRestoreOnlineStockOnCancel("Online", "Dikirim")).toBe(false);
+  });
+});
+
+describe("Validasi Skema Modul Sales (modules/sales/schema.ts)", () => {
+  it("menerima nomor telepon pelanggan hanya angka, kosong/null, atau tidak diisi saat update parsial", () => {
+    const validDigits = createCustomerSchema.parse({
+      customer_name: "Toko Sehat Makmur",
+      customer_type: "B2B",
+      default_phone: "081234567890",
+      default_address: "Jl. Merdeka No. 10",
+    });
+    expect(validDigits.default_phone).toBe("081234567890");
+
+    const emptyPhone = createCustomerSchema.parse({
+      customer_name: "Budi Santoso",
+      customer_type: "B2C",
+      default_phone: "   ",
+    });
+    expect(emptyPhone.default_phone).toBeNull();
+
+    const nullPhone = createCustomerSchema.parse({
+      customer_name: "Siti Aminah",
+      default_phone: null,
+    });
+    expect(nullPhone.default_phone).toBeNull();
+
+    const partialUpdate = updateCustomerSchema.parse({ is_active: true });
+    expect(partialUpdate.default_phone).toBeUndefined();
+  });
+
+  it("menolak nomor telepon pelanggan yang mengandung huruf, spasi, tanda hubung, atau simbol", () => {
+    for (const invalidPhone of ["0812abc", "0812-3456-7890", "+628123456789", "0812 3456 7890"]) {
+      const result = createCustomerSchema.safeParse({
+        customer_name: "Toko Sehat",
+        customer_type: "B2B",
+        default_phone: invalidPhone,
+      });
+      expect(result.success).toBe(false);
+    }
+  });
+
+  it("memvalidasi recipient_phone pada pesanan hanya angka dan minimal 6 digit", () => {
+    const baseOrder = {
+      customer_id: 1,
+      order_channel: "Online" as const,
+      recipient_name: "Rina Wijaya",
+      shipping_address: "Jl. Sudirman No. 45, Bandung",
+      items: [{ product_id: 1, qty: 2 }],
+    };
+
+    expect(
+      createOrderSchema.safeParse({ ...baseOrder, recipient_phone: "081234567890" }).success,
+    ).toBe(true);
+    expect(
+      createOrderSchema.safeParse({ ...baseOrder, recipient_phone: "08123" }).success,
+    ).toBe(false);
+    expect(
+      createOrderSchema.safeParse({ ...baseOrder, recipient_phone: "0812-3456-7890" }).success,
+    ).toBe(false);
+    expect(
+      createOrderSchema.safeParse({ ...baseOrder, recipient_phone: "0812abc789" }).success,
+    ).toBe(false);
   });
 });

@@ -48,7 +48,9 @@ function CreateOrderModalBody({
   const [inlineCustPhone, setInlineCustPhone] = useState("");
   const [inlineCustAddress, setInlineCustAddress] = useState("");
   const [recipientName, setRecipientName] = useState(defaultCust?.customer_name ?? "");
-  const [recipientPhone, setRecipientPhone] = useState(defaultCust?.default_phone ?? "");
+  const [recipientPhone, setRecipientPhone] = useState(
+    (defaultCust?.default_phone ?? "").replace(/\D/g, ""),
+  );
   const [shippingAddress, setShippingAddress] = useState(defaultCust?.default_address ?? "");
   const [shippingCost, setShippingCost] = useState("0");
   const [draftItems, setDraftItems] = useState<{ product_id: number; qty: number }[]>(
@@ -113,7 +115,7 @@ function CreateOrderModalBody({
     const cust = activeCustomers.find((c) => c.customer_id === id);
     if (cust) {
       setRecipientName(cust.customer_name);
-      setRecipientPhone(cust.default_phone ?? "");
+      setRecipientPhone((cust.default_phone ?? "").replace(/\D/g, ""));
       setShippingAddress(cust.default_address ?? "");
       setChannel(cust.customer_type === "B2B" ? "PO Besar" : "Online");
       if (cust.customer_type === "B2B") setShippingCost("0");
@@ -135,7 +137,7 @@ function CreateOrderModalBody({
       });
       setCustomerId(created.customer_id);
       setRecipientName(created.customer_name);
-      setRecipientPhone(created.default_phone ?? "");
+      setRecipientPhone((created.default_phone ?? "").replace(/\D/g, ""));
       setShippingAddress(created.default_address ?? "");
       setChannel(created.customer_type === "B2B" ? "PO Besar" : "Online");
       setInlineCustomerOpen(false);
@@ -271,8 +273,10 @@ function CreateOrderModalBody({
                 </select>
                 <input
                   type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   value={inlineCustPhone}
-                  onChange={(e) => setInlineCustPhone(e.target.value)}
+                  onChange={(e) => setInlineCustPhone(e.target.value.replace(/\D/g, ""))}
                   placeholder="No. Telepon"
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
@@ -312,8 +316,10 @@ function CreateOrderModalBody({
             <FormField label="Telepon Penerima" required>
               <input
                 type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 value={recipientPhone}
-                onChange={(e) => setRecipientPhone(e.target.value)}
+                onChange={(e) => setRecipientPhone(e.target.value.replace(/\D/g, ""))}
                 placeholder="Contoh: 081234567890"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 required

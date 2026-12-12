@@ -161,15 +161,6 @@ function ProductFormModalBody({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
-            <FormField label="Varian / Ukuran">
-              <input
-                type="text"
-                value={prodVariant}
-                onChange={(e) => setProdVariant(e.target.value)}
-                placeholder="200g / 200ml"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </FormField>
             <FormField label="Kategori" required>
               <select
                 value={prodCategory}
@@ -197,6 +188,15 @@ function ProductFormModalBody({
                   </option>
                 ))}
               </select>
+            </FormField>
+            <FormField label="Varian / Ukuran">
+              <input
+                type="text"
+                value={prodVariant}
+                onChange={(e) => setProdVariant(e.target.value)}
+                placeholder="200g / 200ml"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
             </FormField>
           </div>
 

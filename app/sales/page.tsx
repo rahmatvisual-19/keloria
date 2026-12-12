@@ -653,7 +653,7 @@ export default function SalesPage() {
       <ConfirmDialog
         open={deactivateProductTarget !== null}
         title={`Nonaktifkan Produk ${deactivateProductTarget?.sku_code ?? ""}?`}
-        description="Produk akan disembunyikan dari pilihan pesanan baru (soft-delete), namun histori pesanan lama tetap aman."
+        description="Produk ini tidak akan muncul di pilihan pesanan baru, tetapi riwayat pesanan sebelumnya tetap tersimpan."
         confirmLabel="Nonaktifkan"
         danger
         loading={deleteProductMutation.isPending}
@@ -664,7 +664,7 @@ export default function SalesPage() {
       <ConfirmDialog
         open={deactivateCustomerTarget !== null}
         title={`Nonaktifkan Pelanggan ${deactivateCustomerTarget?.customer_name ?? ""}?`}
-        description="Pelanggan tidak akan muncul pada form pesanan baru (soft-delete), namun riwayat order tetap tersimpan."
+        description="Pelanggan ini tidak akan muncul di pilihan pesanan baru, tetapi riwayat pesanannya tetap tersimpan."
         confirmLabel="Nonaktifkan"
         danger
         loading={deleteCustomerMutation.isPending}

@@ -30,7 +30,9 @@ function CustomerFormModalBody({
 
   const [custName, setCustName] = useState(editingCustomer?.customer_name ?? "");
   const [custType, setCustType] = useState<CustomerType>(editingCustomer?.customer_type ?? "B2B");
-  const [custPhone, setCustPhone] = useState(editingCustomer?.default_phone ?? "");
+  const [custPhone, setCustPhone] = useState(
+    (editingCustomer?.default_phone ?? "").replace(/\D/g, ""),
+  );
   const [custAddress, setCustAddress] = useState(editingCustomer?.default_address ?? "");
   const [custError, setCustError] = useState<string | null>(null);
 
@@ -99,12 +101,15 @@ function CustomerFormModalBody({
         <FormField label="Nomor Telepon">
           <input
             type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
             value={custPhone}
-            onChange={(e) => setCustPhone(e.target.value)}
+            onChange={(e) => setCustPhone(e.target.value.replace(/\D/g, ""))}
+            placeholder="Contoh: 081234567890"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </FormField>
-        <FormField label="Alamat Default">
+        <FormField label="Alamat">
           <textarea
             rows={2}
             value={custAddress}
