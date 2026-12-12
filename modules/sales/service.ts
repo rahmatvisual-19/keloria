@@ -4,6 +4,7 @@ import { generateDocumentNumber } from "@/lib/doc-number";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { autoCompleteOverdueShippedOrders } from "@/modules/scm/service";
 
 export interface SalesActor {
   user_id: number;
@@ -501,7 +502,9 @@ export async function deactivateCustomerService(customerId: number, actor?: Sale
 // 3. PESANAN (ORDERS B2B & B2C)
 // ============================================================================
 
-export async function listOrdersService(query: ListOrdersQuery) {
+export async function listOrdersService(query: ListOrdersQuery, actorUserId?: number) {
+  await autoCompleteOverdueShippedOrders(actorUserId);
+
   const channel = query.order_channel
     ? normalizeOrderChannel(query.order_channel)
     : undefined;

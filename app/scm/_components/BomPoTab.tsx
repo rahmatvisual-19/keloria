@@ -41,7 +41,7 @@ export function BomPoTab({
 }: BomPoTabProps) {
   const { showToast } = useToast();
 
-  // Hanya order B2B (PO_Besar) dengan DP 50% terverifikasi (bukan Menunggu_Pembayaran / Dibatalkan)
+  // Hanya order B2B (PO_Besar) yang sedang tahap pengadaan & produksi (DP_Lunas atau Produksi)
   const eligibleBomOrders = useMemo(
     () =>
       orders.filter(
@@ -317,7 +317,7 @@ export function BomPoTab({
         </p>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <FormField label="Pilih Order (DP Lunas)">
+          <FormField label="Pilih Order (DP Lunas / Produksi)">
             <select
               value={effectiveOrderId ?? 0}
               onChange={(e) => {
@@ -327,7 +327,7 @@ export function BomPoTab({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
               {eligibleBomOrders.length === 0 ? (
-                <option value={0}>Belum ada order B2B dengan DP terverifikasi</option>
+                <option value={0}>Belum ada order B2B pada tahap DP Lunas atau Produksi</option>
               ) : (
                 eligibleBomOrders.map((o) => (
                   <option key={o.order_id} value={o.order_id}>
@@ -449,11 +449,12 @@ export function BomPoTab({
                           <td className="px-4 py-2 text-right">
                             <input
                               type="number"
-                              step="0.01"
+                              step="1"
                               min={0}
                               value={r.total_qty}
                               onChange={(e) => {
-                                const val = Math.max(0, Number(e.target.value) || 0);
+                                const parsed = Math.max(0, Number(e.target.value) || 0);
+                                const val = Number(parsed.toFixed(4));
                                 setBomOverrides((prev) => ({
                                   ...prev,
                                   [r.material_id]: { ...prev[r.material_id], qty: val },

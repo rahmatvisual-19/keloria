@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { BadRequestError } from "@/lib/errors";
 import {
+  AUTO_COMPLETE_SHIPPED_DAYS,
   assertShipmentPaymentGuard,
   assertValidOrderTransition,
   assertValidPoTransition,
   calculateBomRequirements,
+  getShippedAutoCompleteCutoff,
+  getShippedDurationInfo,
+  isEligibleBomOrderStatus,
+  isShippedOrderOverdue,
 } from "./rules";
 
 describe("Aturan Bisnis Modul SCM (modules/scm/rules.ts)", () => {
@@ -95,5 +100,52 @@ describe("Aturan Bisnis Modul SCM (modules/scm/rules.ts)", () => {
     expect(() => assertValidPoTransition("Diterima", "Selesai")).not.toThrow();
     expect(() => assertValidPoTransition("Dipesan", "Selesai")).toThrow(BadRequestError);
     expect(() => assertValidPoTransition("Selesai", "Diterima")).toThrow(BadRequestError);
+  });
+
+  it("hanya mengizinkan status DP_Lunas dan Produksi pada Kalkulator BOM & PO Supplier", () => {
+    expect(isEligibleBomOrderStatus("DP_Lunas")).toBe(true);
+    expect(isEligibleBomOrderStatus("Produksi")).toBe(true);
+
+    expect(isEligibleBomOrderStatus("Menunggu_Pembayaran")).toBe(false);
+    expect(isEligibleBomOrderStatus("Packing")).toBe(false);
+    expect(isEligibleBomOrderStatus("Karantina")).toBe(false);
+    expect(isEligibleBomOrderStatus("Siap_Kirim")).toBe(false);
+    expect(isEligibleBomOrderStatus("Dikirim")).toBe(false);
+    expect(isEligibleBomOrderStatus("Selesai")).toBe(false);
+    expect(isEligibleBomOrderStatus("Dibatalkan")).toBe(false);
+  });
+
+  it("mendeteksi batas auto-complete 14 hari dan menghitung durasi pengiriman secara akurat", () => {
+    const now = new Date("2026-12-20T12:00:00.000Z");
+    const cutoff = getShippedAutoCompleteCutoff(now);
+    expect(cutoff.toISOString()).toBe("2026-12-06T12:00:00.000Z");
+    expect(AUTO_COMPLETE_SHIPPED_DAYS).toBe(14);
+
+    // Tepat 14 hari & >14 hari -> overdue
+    expect(isShippedOrderOverdue("2026-12-06T12:00:00.000Z", now)).toBe(true);
+    expect(isShippedOrderOverdue("2026-12-05T00:00:00.000Z", now)).toBe(true);
+
+    // Kurang dari 14 hari atau null -> belum overdue
+    expect(isShippedOrderOverdue("2026-12-06T12:00:01.000Z", now)).toBe(false);
+    expect(isShippedOrderOverdue(null, now)).toBe(false);
+    expect(isShippedOrderOverdue("invalid-date", now)).toBe(false);
+
+    // Info durasi Kanban
+    expect(getShippedDurationInfo("2026-12-20T09:00:00.000Z", now)).toEqual({
+      daysShipped: 0,
+      daysRemaining: 14,
+      isOverdue: false,
+    });
+    expect(getShippedDurationInfo("2026-12-17T10:00:00.000Z", now)).toEqual({
+      daysShipped: 3,
+      daysRemaining: 11,
+      isOverdue: false,
+    });
+    expect(getShippedDurationInfo("2026-12-06T12:00:00.000Z", now)).toEqual({
+      daysShipped: 14,
+      daysRemaining: 0,
+      isOverdue: true,
+    });
+    expect(getShippedDurationInfo(null, now)).toBeNull();
   });
 });

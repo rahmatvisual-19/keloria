@@ -5,8 +5,9 @@ import { createSupplierSchema } from "@/modules/scm/schema";
 import { createSupplierService, listSuppliersService } from "@/modules/scm/service";
 
 export const GET = withAuth(
-  async () => {
-    const items = await listSuppliersService();
+  async (request) => {
+    const includeInactive = request.nextUrl.searchParams.get("include_inactive") === "true";
+    const items = await listSuppliersService({ includeInactive });
     return ok(items);
   },
   { permission: ["SCM", "view"] },

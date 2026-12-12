@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { ArrowRight, Eye, GripVertical } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { ArrowRight, Clock, Eye, GripVertical } from "lucide-react";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
@@ -13,6 +13,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ScmOrder, useUpdateOrderStatusMutation } from "@/lib/api/scm";
 import { formatDate, formatDateTime, formatRupiah } from "@/lib/client/format";
 import { OrderStatus } from "@/lib/types/domain";
+import { getShippedDurationInfo } from "@/modules/scm/rules";
 import {
   AdvanceTargetStatus,
   extractErrorMessage,
@@ -65,6 +66,14 @@ export function KanbanTab({
   const [transNote, setTransNote] = useState("");
   const [modalError, setModalError] = useState<string | null>(null);
   const [detailOrder, setDetailOrder] = useState<ScmOrder | null>(null);
+  const [nowDate, setNowDate] = useState<Date | null>(null);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      setNowDate(new Date());
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const draggedOrder = useMemo(
     () => (draggedOrderId !== null ? orders.find((o) => o.order_id === draggedOrderId) ?? null : null),
@@ -534,6 +543,24 @@ export function KanbanTab({
                           Resi: <strong>{order.tracking_number}</strong>
                         </p>
                       )}
+                      {colStatus === "Dikirim" &&
+                        nowDate &&
+                        (() => {
+                          const shippedInfo = getShippedDurationInfo(order.shipped_at, nowDate);
+                          if (!shippedInfo) return null;
+                          return (
+                            <p className="mt-1.5 flex items-center gap-1 rounded-md bg-sky-50 px-2 py-1 text-[11px] font-medium text-sky-900">
+                              <Clock className="h-3 w-3 shrink-0" />
+                              <span>
+                                {shippedInfo.daysShipped === 0
+                                  ? `Dikirim hari ini • Auto-selesai dlm ${shippedInfo.daysRemaining} hari`
+                                  : shippedInfo.daysRemaining > 0
+                                    ? `Dikirim ${shippedInfo.daysShipped} hari lalu • Auto-selesai dlm ${shippedInfo.daysRemaining} hari`
+                                    : `Dikirim ${shippedInfo.daysShipped} hari lalu • Segera selesai otomatis`}
+                              </span>
+                            </p>
+                          );
+                        })()}
                       {colStatus === "Siap_Kirim" && !order.settlement_paid && (
                         <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
                           Menunggu pelunasan Lunas sebelum dikirim

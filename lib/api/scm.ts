@@ -45,6 +45,7 @@ export interface ScmOrder {
   total_amount: string;
   quarantine_doc_number: string | null;
   tracking_number: string | null;
+  shipped_at: string | null;
   settlement_paid: boolean;
   has_zero_stock: boolean;
   has_po: boolean;
@@ -131,6 +132,7 @@ export interface AdvanceOrderStatusResult {
   shipping_cost: string;
   quarantine_doc_number: string | null;
   tracking_number: string | null;
+  shipped_at: string | null;
   settlement_invoice: {
     invoice_id: number;
     invoice_number: string;
@@ -280,10 +282,13 @@ export function useStockPreparationMutation() {
 // MASTER BAHAN BAKU (MATERIALS) & SUPPLIER
 // ============================================================================
 
-export function useMaterialsQuery(enabled = true) {
+export function useMaterialsQuery(enabled = true, includeInactive = false) {
   return useQuery({
-    queryKey: queryKeys.materials,
-    queryFn: () => http.get<ScmMaterial[]>("/api/v1/scm/materials"),
+    queryKey: [...queryKeys.materials, includeInactive ? "all" : "active"],
+    queryFn: () =>
+      http.get<ScmMaterial[]>(
+        includeInactive ? "/api/v1/scm/materials?include_inactive=true" : "/api/v1/scm/materials",
+      ),
     enabled,
   });
 }
@@ -308,7 +313,12 @@ export function useUpdateMaterialMutation() {
       payload,
     }: {
       materialId: number;
-      payload: { material_name?: string; unit?: string; default_cost?: string | number };
+      payload: {
+        material_name?: string;
+        unit?: string;
+        default_cost?: string | number;
+        is_active?: boolean;
+      };
     }) => http.patch<ScmMaterial>(`/api/v1/scm/materials/${materialId}`, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.materials });
@@ -332,10 +342,13 @@ export function useDeleteMaterialMutation() {
   });
 }
 
-export function useSuppliersQuery(enabled = true) {
+export function useSuppliersQuery(enabled = true, includeInactive = false) {
   return useQuery({
-    queryKey: queryKeys.suppliers,
-    queryFn: () => http.get<ScmSupplier[]>("/api/v1/scm/suppliers"),
+    queryKey: [...queryKeys.suppliers, includeInactive ? "all" : "active"],
+    queryFn: () =>
+      http.get<ScmSupplier[]>(
+        includeInactive ? "/api/v1/scm/suppliers?include_inactive=true" : "/api/v1/scm/suppliers",
+      ),
     enabled,
   });
 }
@@ -369,6 +382,7 @@ export function useUpdateSupplierMutation() {
         contact_person?: string | null;
         phone?: string | null;
         address?: string | null;
+        is_active?: boolean;
       };
     }) => http.patch<ScmSupplier>(`/api/v1/scm/suppliers/${supplierId}`, payload),
     onSuccess: () => {

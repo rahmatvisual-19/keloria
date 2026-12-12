@@ -2,6 +2,59 @@ import { BadRequestError } from "@/lib/errors";
 import { multiplyMoney, toDecimalString } from "@/lib/money";
 import { B2B_STATUS_FLOW, B2C_STATUS_FLOW, OrderStatus, PoStatus } from "@/lib/types/domain";
 
+export const AUTO_COMPLETE_SHIPPED_DAYS = 14;
+export const AUTO_COMPLETE_NOTE =
+  "Diselesaikan otomatis oleh sistem karena telah melewati 14 hari sejak pengiriman.";
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Hanya order pada tahap `DP_Lunas` atau `Produksi` yang layak masuk Kalkulator BOM & PO Supplier.
+ */
+export function isEligibleBomOrderStatus(orderStatus: OrderStatus): boolean {
+  return orderStatus === "DP_Lunas" || orderStatus === "Produksi";
+}
+
+/**
+ * Menghitung batas waktu `shipped_at` untuk auto-complete 14 hari.
+ */
+export function getShippedAutoCompleteCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - AUTO_COMPLETE_SHIPPED_DAYS * MS_PER_DAY);
+}
+
+/**
+ * Mengecek apakah order berstatus `Dikirim` sudah melewati batas 14 hari sejak dikirim.
+ */
+export function isShippedOrderOverdue(
+  shippedAt: Date | string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!shippedAt) return false;
+  const shippedDate = shippedAt instanceof Date ? shippedAt : new Date(shippedAt);
+  if (Number.isNaN(shippedDate.getTime())) return false;
+  return shippedDate.getTime() <= getShippedAutoCompleteCutoff(now).getTime();
+}
+
+/**
+ * Menghitung durasi pengiriman dan sisa hari menuju auto-complete 14 hari untuk tampilan Kanban.
+ */
+export function getShippedDurationInfo(
+  shippedAt: Date | string | null | undefined,
+  now: Date = new Date(),
+): { daysShipped: number; daysRemaining: number; isOverdue: boolean } | null {
+  if (!shippedAt) return null;
+  const shippedDate = shippedAt instanceof Date ? shippedAt : new Date(shippedAt);
+  if (Number.isNaN(shippedDate.getTime())) return null;
+  const diffMs = Math.max(0, now.getTime() - shippedDate.getTime());
+  const daysShipped = Math.floor(diffMs / MS_PER_DAY);
+  const daysRemaining = Math.max(0, AUTO_COMPLETE_SHIPPED_DAYS - daysShipped);
+  return {
+    daysShipped,
+    daysRemaining,
+    isOverdue: diffMs >= AUTO_COMPLETE_SHIPPED_DAYS * MS_PER_DAY,
+  };
+}
+
 export interface BomOrderItemInput {
   qty: number;
   bom: {

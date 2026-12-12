@@ -5,8 +5,9 @@ import { createMaterialSchema } from "@/modules/scm/schema";
 import { createMaterialService, listMaterialsService } from "@/modules/scm/service";
 
 export const GET = withAuth(
-  async () => {
-    const items = await listMaterialsService();
+  async (request) => {
+    const includeInactive = request.nextUrl.searchParams.get("include_inactive") === "true";
+    const items = await listMaterialsService({ includeInactive });
     return ok(items);
   },
   { permission: ["SCM", "view"] },

@@ -39,13 +39,14 @@ function ScmPageContent() {
   const [bomTargetOrderId, setBomTargetOrderId] = useState<number | null>(null);
 
   const scmOrdersQuery = useScmOrdersQuery(canViewScm);
-  const materialsQuery = useMaterialsQuery(canViewScm);
-  const suppliersQuery = useSuppliersQuery(canViewScm);
+  const materialsQuery = useMaterialsQuery(canViewScm, true);
+  const suppliersQuery = useSuppliersQuery(canViewScm, true);
   const stockAlertsQuery = useStockAlertsQuery(canViewScm);
 
   const orders = useMemo(() => scmOrdersQuery.data ?? [], [scmOrdersQuery.data]);
   const materials = useMemo(() => materialsQuery.data ?? [], [materialsQuery.data]);
   const suppliers = useMemo(() => suppliersQuery.data ?? [], [suppliersQuery.data]);
+  const activeSuppliers = useMemo(() => suppliers.filter((s) => s.is_active), [suppliers]);
   const alertCount = stockAlertsQuery.data?.count ?? 0;
 
   if (!canViewScm) {
@@ -101,7 +102,7 @@ function ScmPageContent() {
       {activeTab === "bom" && (
         <BomPoTab
           orders={orders}
-          suppliers={suppliers}
+          suppliers={activeSuppliers}
           canCreateScm={canCreateScm}
           canEditScm={canEditScm}
           initialOrderId={bomTargetOrderId}

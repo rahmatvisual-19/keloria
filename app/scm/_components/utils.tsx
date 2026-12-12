@@ -3,6 +3,7 @@
 import { HttpClientError } from "@/lib/client/http";
 import { ScmOrder } from "@/lib/api/scm";
 import { B2B_STATUS_FLOW, B2C_STATUS_FLOW, OrderStatus } from "@/lib/types/domain";
+import { isEligibleBomOrderStatus } from "@/modules/scm/rules";
 
 export type AdvanceTargetStatus =
   | "Produksi"
@@ -52,5 +53,5 @@ export function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export function isEligibleBomOrder(orderStatus: OrderStatus): boolean {
-  return orderStatus !== "Menunggu_Pembayaran" && orderStatus !== "Dibatalkan";
+  return isEligibleBomOrderStatus(orderStatus);
 }

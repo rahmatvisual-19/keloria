@@ -38,10 +38,13 @@ async function safeRecordScmActivity(
   }
 }
 import {
+  AUTO_COMPLETE_NOTE,
   assertShipmentPaymentGuard,
   assertValidOrderTransition,
   assertValidPoTransition,
   calculateBomRequirements,
+  getShippedAutoCompleteCutoff,
+  isEligibleBomOrderStatus,
 } from "./rules";
 import {
   AdvanceOrderStatusInput,
@@ -59,10 +62,10 @@ import {
 // 1. BAHAN BAKU (MATERIALS)
 // ============================================================================
 
-export async function listMaterialsService() {
+export async function listMaterialsService(options?: { includeInactive?: boolean }) {
   const rows = await prisma.material.findMany({
-    where: { is_active: true },
-    orderBy: { material_id: "asc" },
+    where: options?.includeInactive ? undefined : { is_active: true },
+    orderBy: [{ is_active: "desc" }, { material_id: "asc" }],
   });
   return rows.map((m) => ({
     ...m,
@@ -113,7 +116,9 @@ export async function updateMaterialService(
     actor,
     input.is_active === false && existing.is_active ? "DEACTIVATE" : "UPDATE",
     saved.material_name,
-    `Memperbarui bahan baku ${saved.material_name} (${saved.unit}).`,
+    input.is_active === true && !existing.is_active
+      ? `Mengaktifkan kembali bahan baku ${saved.material_name} (${saved.unit}).`
+      : `Memperbarui bahan baku ${saved.material_name} (${saved.unit}).`,
   );
 
   return { ...saved, default_cost: toDecimalString(saved.default_cost.toString()) };
@@ -142,10 +147,10 @@ export async function deactivateMaterialService(materialId: number, actor?: ScmA
 // 2. SUPPLIER
 // ============================================================================
 
-export async function listSuppliersService() {
+export async function listSuppliersService(options?: { includeInactive?: boolean }) {
   return prisma.supplier.findMany({
-    where: { is_active: true },
-    orderBy: { supplier_id: "asc" },
+    where: options?.includeInactive ? undefined : { is_active: true },
+    orderBy: [{ is_active: "desc" }, { supplier_id: "asc" }],
   });
 }
 
@@ -186,7 +191,9 @@ export async function updateSupplierService(
     actor,
     input.is_active === false && existing.is_active ? "DEACTIVATE" : "UPDATE",
     saved.supplier_name,
-    `Memperbarui data supplier ${saved.supplier_name}.`,
+    input.is_active === true && !existing.is_active
+      ? `Mengaktifkan kembali supplier ${saved.supplier_name}.`
+      : `Memperbarui data supplier ${saved.supplier_name}.`,
   );
 
   return saved;
@@ -215,7 +222,75 @@ export async function deactivateSupplierService(supplierId: number, actor?: ScmA
 // 2B. DAFTAR ORDER UNTUK PAPAN PRODUKSI & KALKULATOR BOM SCM
 // ============================================================================
 
-export async function listScmOrdersService() {
+/**
+ * Menyelesaikan otomatis pesanan berstatus `Dikirim` yang telah melewati 14 hari sejak `shipped_at`.
+ * Bersifat idempoten dan aman terhadap eksekusi bersamaan.
+ */
+export async function autoCompleteOverdueShippedOrders(
+  actorUserId?: number,
+  now: Date = new Date(),
+): Promise<number> {
+  const cutoff = getShippedAutoCompleteCutoff(now);
+
+  const overdueOrders = await prisma.order.findMany({
+    where: {
+      order_status: "Dikirim",
+      shipped_at: { lte: cutoff },
+    },
+    select: {
+      order_id: true,
+      created_by: true,
+    },
+    take: 100,
+  });
+
+  if (overdueOrders.length === 0) return 0;
+
+  let completedCount = 0;
+  for (const order of overdueOrders) {
+    try {
+      const completed = await prisma.$transaction(
+        async (tx) => {
+          const updated = await tx.order.updateMany({
+            where: {
+              order_id: order.order_id,
+              order_status: "Dikirim",
+              shipped_at: { lte: cutoff },
+            },
+            data: {
+              order_status: "Selesai",
+            },
+          });
+
+          if (updated.count === 0) return false;
+
+          await tx.orderStatusLog.create({
+            data: {
+              order_id: order.order_id,
+              from_status: "Dikirim",
+              to_status: "Selesai",
+              changed_by: actorUserId ?? order.created_by,
+              note: AUTO_COMPLETE_NOTE,
+            },
+          });
+
+          return true;
+        },
+        TX_OPTIONS,
+      );
+
+      if (completed) completedCount += 1;
+    } catch {
+      // Jangan gagalkan query daftar order jika salah satu auto-complete terkendala
+    }
+  }
+
+  return completedCount;
+}
+
+export async function listScmOrdersService(actorUserId?: number) {
+  await autoCompleteOverdueShippedOrders(actorUserId);
+
   const rows = await prisma.order.findMany({
     where: {
       order_status: { not: "Dibatalkan" },
@@ -268,6 +343,7 @@ export async function listScmOrdersService() {
       total_amount: toDecimalString(o.total_amount.toString()),
       quarantine_doc_number: o.quarantine_doc_number,
       tracking_number: o.tracking_number,
+      shipped_at: o.shipped_at ? o.shipped_at.toISOString() : null,
       settlement_paid: finalInvoice?.payment_status === "Lunas",
       has_zero_stock: hasZeroStock,
       has_po: hasPo,
@@ -312,9 +388,9 @@ export async function calculateOrderBomService(orderId: number) {
   if (order.order_channel !== "PO_Besar") {
     throw new BadRequestError("Kalkulator BOM hanya berlaku untuk pesanan B2B (PO Besar).");
   }
-  if (order.order_status === "Menunggu_Pembayaran" || order.order_status === "Dibatalkan") {
+  if (!isEligibleBomOrderStatus(order.order_status)) {
     throw new BadRequestError(
-      "Kalkulator BOM hanya terbuka untuk order B2B yang DP 50%-nya sudah terverifikasi.",
+      "Kalkulator BOM hanya tersedia untuk order B2B pada tahap DP Lunas atau Produksi.",
     );
   }
 
@@ -418,9 +494,9 @@ export async function createPurchaseOrderService(
     async (tx) => {
       const order = await tx.order.findUnique({ where: { order_id: input.order_id } });
       if (!order) throw new NotFoundError("Pesanan tidak ditemukan.");
-      if (order.order_status === "Menunggu_Pembayaran" || order.order_status === "Dibatalkan") {
+      if (!isEligibleBomOrderStatus(order.order_status)) {
         throw new BadRequestError(
-          "PO supplier hanya dapat dibuat untuk order dengan DP 50% terverifikasi.",
+          "PO supplier hanya dapat dibuat untuk order pada tahap DP Lunas atau Produksi.",
         );
       }
 
@@ -617,8 +693,13 @@ export async function advanceOrderStatusService(
           ...(input.to_status === "Siap_Kirim" && input.shipping_cost !== undefined
             ? { shipping_cost: nextShippingCost }
             : {}),
-          ...(input.to_status === "Dikirim" && input.tracking_number !== undefined
-            ? { tracking_number: input.tracking_number }
+          ...(input.to_status === "Dikirim"
+            ? {
+                shipped_at: order.shipped_at ?? new Date(),
+                ...(input.tracking_number !== undefined
+                  ? { tracking_number: input.tracking_number }
+                  : {}),
+              }
             : {}),
           status_logs: {
             create: {
@@ -667,6 +748,7 @@ export async function advanceOrderStatusService(
         shipping_cost: toDecimalString(updatedOrder.shipping_cost.toString()),
         quarantine_doc_number: updatedOrder.quarantine_doc_number,
         tracking_number: updatedOrder.tracking_number,
+        shipped_at: updatedOrder.shipped_at ? updatedOrder.shipped_at.toISOString() : null,
         settlement_invoice: settlementInvoice
           ? {
               invoice_id: settlementInvoice.invoice_id,

@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/ActionMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
 import { Modal } from "@/components/ui/Modal";
+import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
 import {
   ScmMaterial,
@@ -21,6 +22,8 @@ import {
 import { formatRupiah } from "@/lib/client/format";
 import { toDecimalString } from "@/lib/money";
 import { extractErrorMessage } from "./utils";
+
+const MATERIAL_UNIT_OPTIONS = ["kg", "gram", "liter", "ml", "pcs", "pack", "sak", "dus"];
 
 interface MasterTabProps {
   materials: ScmMaterial[];
@@ -65,6 +68,10 @@ export function MasterTab({
   const [supAddress, setSupAddress] = useState("");
   const [supError, setSupError] = useState<string | null>(null);
   const [deactivateSupplierTarget, setDeactivateSupplierTarget] = useState<ScmSupplier | null>(null);
+
+  const materialUnitOptions = MATERIAL_UNIT_OPTIONS.includes(matUnit)
+    ? MATERIAL_UNIT_OPTIONS
+    : [matUnit, ...MATERIAL_UNIT_OPTIONS];
 
   const openMaterialModal = (mat?: ScmMaterial) => {
     setMatError(null);
@@ -121,6 +128,18 @@ export function MasterTab({
       setDeactivateMaterialTarget(null);
     } catch (err) {
       showToast(extractErrorMessage(err, "Gagal menonaktifkan bahan baku."), "error");
+    }
+  };
+
+  const handleReactivateMaterial = async (mat: ScmMaterial) => {
+    try {
+      await updateMaterialMutation.mutateAsync({
+        materialId: mat.material_id,
+        payload: { is_active: true },
+      });
+      showToast(`Bahan baku ${mat.material_name} diaktifkan kembali`);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal mengaktifkan kembali bahan baku."), "error");
     }
   };
 
@@ -185,6 +204,18 @@ export function MasterTab({
     }
   };
 
+  const handleReactivateSupplier = async (sup: ScmSupplier) => {
+    try {
+      await updateSupplierMutation.mutateAsync({
+        supplierId: sup.supplier_id,
+        payload: { is_active: true },
+      });
+      showToast(`Supplier ${sup.supplier_name} diaktifkan kembali`);
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal mengaktifkan kembali supplier."), "error");
+    }
+  };
+
   return (
     <>
       <div className="grid gap-6 lg:grid-cols-2">
@@ -207,7 +238,7 @@ export function MasterTab({
           </div>
           {materials.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500">
-              Belum ada bahan baku aktif. Klik &apos;Tambah Bahan&apos; untuk memulai.
+              Belum ada bahan baku. Klik &apos;Tambah Bahan&apos; untuk memulai.
             </p>
           ) : (
             <div className="divide-y divide-slate-100 text-sm">
@@ -220,18 +251,34 @@ export function MasterTab({
                     onClick: () => openMaterialModal(m),
                   });
                 }
-                if (canDeleteScm) {
+                if (canDeleteScm && m.is_active) {
                   items.push({
                     label: "Nonaktifkan Bahan",
                     icon: <Trash2 className="h-3.5 w-3.5" />,
                     variant: "danger",
                     onClick: () => setDeactivateMaterialTarget(m),
                   });
+                } else if (canEditScm && !m.is_active) {
+                  items.push({
+                    label: "Aktifkan Kembali",
+                    icon: <RotateCcw className="h-3.5 w-3.5" />,
+                    variant: "primary",
+                    disabled: updateMaterialMutation.isPending,
+                    onClick: () => handleReactivateMaterial(m),
+                  });
                 }
                 return (
-                  <div key={m.material_id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div
+                    key={m.material_id}
+                    className={`flex items-center justify-between gap-3 py-2.5 ${
+                      m.is_active ? "" : "opacity-70"
+                    }`}
+                  >
                     <div className="min-w-0 flex-1">
-                      <p className="font-medium text-slate-900">{m.material_name}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium text-slate-900">{m.material_name}</p>
+                        <StatusBadge status={m.is_active ? "Aktif" : "Nonaktif"} />
+                      </div>
                       <p className="text-xs text-slate-500">Satuan: {m.unit}</p>
                     </div>
                     <span className="font-semibold text-slate-800 tabular-nums">
@@ -266,7 +313,7 @@ export function MasterTab({
           </div>
           {suppliers.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500">
-              Belum ada supplier aktif. Klik &apos;Tambah Supplier&apos; untuk memulai.
+              Belum ada supplier. Klik &apos;Tambah Supplier&apos; untuk memulai.
             </p>
           ) : (
             <div className="space-y-3">
@@ -279,21 +326,34 @@ export function MasterTab({
                     onClick: () => openSupplierModal(s),
                   });
                 }
-                if (canDeleteScm) {
+                if (canDeleteScm && s.is_active) {
                   items.push({
                     label: "Nonaktifkan Supplier",
                     icon: <Trash2 className="h-3.5 w-3.5" />,
                     variant: "danger",
                     onClick: () => setDeactivateSupplierTarget(s),
                   });
+                } else if (canEditScm && !s.is_active) {
+                  items.push({
+                    label: "Aktifkan Kembali",
+                    icon: <RotateCcw className="h-3.5 w-3.5" />,
+                    variant: "primary",
+                    disabled: updateSupplierMutation.isPending,
+                    onClick: () => handleReactivateSupplier(s),
+                  });
                 }
                 return (
                   <div
                     key={s.supplier_id}
-                    className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs"
+                    className={`flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs ${
+                      s.is_active ? "" : "opacity-70"
+                    }`}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-slate-900">{s.supplier_name}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-slate-900">{s.supplier_name}</p>
+                        <StatusBadge status={s.is_active ? "Aktif" : "Nonaktif"} />
+                      </div>
                       <p className="mt-1 text-slate-700">
                         PIC: {s.contact_person ?? "-"} • {s.phone ?? "-"}
                       </p>
@@ -331,14 +391,18 @@ export function MasterTab({
           </FormField>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <FormField label="Satuan" required>
-              <input
-                type="text"
+              <select
                 value={matUnit}
                 onChange={(e) => setMatUnit(e.target.value)}
-                placeholder="kg / pcs / liter"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                 required
-              />
+              >
+                {materialUnitOptions.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
             </FormField>
             <FormField label="Harga Default (Rp)" required>
               <input
@@ -453,7 +517,7 @@ export function MasterTab({
       <ConfirmDialog
         open={deactivateMaterialTarget !== null}
         title={`Nonaktifkan Bahan ${deactivateMaterialTarget?.material_name ?? ""}?`}
-        description="Bahan baku akan disembunyikan dari daftar aktif (soft-delete), namun riwayat BOM dan PO lama tetap aman."
+        description="Bahan baku ini tidak akan muncul di pilihan BOM dan PO baru, tetapi riwayat BOM dan PO sebelumnya tetap tersimpan."
         confirmLabel="Nonaktifkan"
         danger
         loading={deleteMaterialMutation.isPending}
@@ -464,7 +528,7 @@ export function MasterTab({
       <ConfirmDialog
         open={deactivateSupplierTarget !== null}
         title={`Nonaktifkan Supplier ${deactivateSupplierTarget?.supplier_name ?? ""}?`}
-        description="Supplier akan disembunyikan dari pilihan PO baru (soft-delete), namun histori PO lama tetap tersimpan."
+        description="Supplier ini tidak akan muncul di pilihan PO baru, tetapi riwayat PO sebelumnya tetap tersimpan."
         confirmLabel="Nonaktifkan"
         danger
         loading={deleteSupplierMutation.isPending}
