@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FileDropzone } from "@/components/ui/FileDropzone";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
@@ -20,8 +20,18 @@ function VerifyPoPaymentModalBody({
   const { showToast } = useToast();
   const verifyPoMutation = useVerifyPoPaymentMutation();
 
-  const [paymentDate, setPaymentDate] = useState(() => getTodayWib());
-  const [payMethod, setPayMethod] = useState("Transfer BCA");
+  const [minDate, setMinDate] = useState("");
+  const [paymentDate, setPaymentDate] = useState("");
+  const [payMethod, setPayMethod] = useState("Transfer Bank");
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      const today = getTodayWib();
+      setMinDate(today);
+      setPaymentDate((prev) => prev || today);
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
   const [proofNote, setProofNote] = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
@@ -39,7 +49,11 @@ function VerifyPoPaymentModalBody({
 
     const fd = new FormData();
     if (paymentDate) {
-      fd.append("payment_date", `${paymentDate}T12:00:00+07:00`);
+      const isoDate =
+        paymentDate === getTodayWib()
+          ? new Date().toISOString()
+          : `${paymentDate}T12:00:00+07:00`;
+      fd.append("payment_date", isoDate);
     }
     fd.append("payment_method", payMethod);
     if (proofNote.trim()) fd.append("proof_note", proofNote.trim());
@@ -115,6 +129,7 @@ function VerifyPoPaymentModalBody({
           <FormField label="Tanggal Bayar" required>
             <input
               type="date"
+              min={minDate || undefined}
               value={paymentDate}
               onChange={(e) => setPaymentDate(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -128,9 +143,7 @@ function VerifyPoPaymentModalBody({
               onChange={(e) => setPayMethod(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             >
-              <option value="Transfer BCA">Transfer BCA</option>
-              <option value="Transfer Mandiri">Transfer Mandiri</option>
-              <option value="Transfer BRI">Transfer BRI</option>
+              <option value="Transfer Bank">Transfer Bank</option>
               <option value="QRIS">QRIS</option>
               <option value="Tunai">Tunai</option>
             </select>

@@ -2,21 +2,33 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Download, Lock } from "lucide-react";
+import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
-import { CardGridSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
+import { CardGridSkeleton } from "@/components/ui/Skeleton";
 import { useMonthlyReportQuery } from "@/lib/api/finance";
-import { formatDate, formatRupiah } from "@/lib/client/format";
-import {
-  formatExpenseCategoryLabel,
-  getCurrentMonthWib,
-} from "./utils";
+import { formatDateTime, formatRupiah } from "@/lib/client/format";
+import { formatExpenseCategoryLabel, getCurrentMonthWib } from "./utils";
 
 interface MonthlyReportTabProps {
   isManagerOrOwner: boolean;
 }
 
+type ReportTrxType = "Kas Masuk" | "Biaya" | "Payroll";
+
+interface ReportTransactionRow {
+  id: string;
+  date: string;
+  created_at: string;
+  type: ReportTrxType;
+  ref: string;
+  description: string;
+  amount: number;
+}
+
 export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
   const [reportMonth, setReportMonth] = useState<string>("");
+  const [typeFilter, setTypeFilter] = useState<string>("ALL");
+
   const reportQuery = useMonthlyReportQuery(
     reportMonth,
     isManagerOrOwner && Boolean(reportMonth),
@@ -29,13 +41,14 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
     return () => window.clearTimeout(id);
   }, []);
 
-  const transactions = useMemo(() => {
+  const transactions = useMemo<ReportTransactionRow[]>(() => {
     const data = reportQuery.data;
     if (!data) return [];
     return [
       ...data.payments.map((p, idx) => ({
         id: `in-${idx}-${p.invoice_number}`,
         date: p.date,
+        created_at: p.created_at ?? p.date,
         type: "Kas Masuk" as const,
         ref: p.invoice_number,
         description: `Pembayaran ${p.term_type.replaceAll("_", " ")}`,
@@ -44,6 +57,7 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
       ...data.expenses.map((e, idx) => ({
         id: `exp-${idx}-${e.date}`,
         date: e.date,
+        created_at: e.created_at ?? e.date,
         type: "Biaya" as const,
         ref: formatExpenseCategoryLabel(e.category),
         description: e.description,
@@ -52,13 +66,23 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
       ...data.payrolls.map((pr, idx) => ({
         id: `pay-${idx}-${pr.date}`,
         date: pr.date,
+        created_at: pr.created_at ?? pr.date,
         type: "Payroll" as const,
         ref: pr.payment_type.replaceAll("_", " "),
         description: `${pr.employee_name} — ${pr.payment_type.replaceAll("_", " ")}`,
         amount: -Number(pr.net_amount),
       })),
-    ].sort((a, b) => b.date.localeCompare(a.date));
+    ].sort((a, b) => {
+      const dateDiff = new Date(b.date).getTime() - new Date(a.date).getTime();
+      if (dateDiff !== 0) return dateDiff;
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
   }, [reportQuery.data]);
+
+  const filteredTransactions = useMemo(() => {
+    if (typeFilter === "ALL") return transactions;
+    return transactions.filter((t) => t.type === typeFilter);
+  }, [transactions, typeFilter]);
 
   if (!isManagerOrOwner) {
     return (
@@ -76,6 +100,60 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
   }
 
   const summary = reportQuery.data?.summary;
+
+  const transactionColumns: ColumnDef<ReportTransactionRow>[] = [
+    {
+      key: "date",
+      header: "Tanggal & Waktu",
+      render: (trx) => (
+        <span className="text-xs whitespace-nowrap text-slate-700 tabular-nums">
+          {formatDateTime(trx.date)}
+        </span>
+      ),
+    },
+    {
+      key: "type",
+      header: "Jenis",
+      render: (trx) => (
+        <span
+          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            trx.type === "Kas Masuk"
+              ? "bg-emerald-50 text-emerald-800"
+              : trx.type === "Payroll"
+                ? "bg-sky-50 text-sky-800"
+                : "bg-red-50 text-red-700"
+          }`}
+        >
+          {trx.type}
+        </span>
+      ),
+    },
+    {
+      key: "ref",
+      header: "Referensi",
+      render: (trx) => <span className="font-mono text-[11px] text-slate-700">{trx.ref}</span>,
+    },
+    {
+      key: "description",
+      header: "Keterangan",
+      render: (trx) => <span className="text-xs text-slate-800">{trx.description}</span>,
+    },
+    {
+      key: "amount",
+      header: "Nominal",
+      align: "right",
+      render: (trx) => (
+        <span
+          className={`font-semibold tabular-nums ${
+            trx.amount >= 0 ? "text-emerald-800" : "text-red-700"
+          }`}
+        >
+          {trx.amount >= 0 ? "+" : "-"}
+          {formatRupiah(Math.abs(trx.amount))}
+        </span>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-5">
@@ -166,66 +244,31 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
         )}
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="border-b border-slate-200 px-5 py-3.5">
-          <h3 className="text-sm font-bold text-slate-900">
-            Rincian Transaksi Periode {reportMonth} ({transactions.length})
-          </h3>
-        </div>
-        {reportQuery.isLoading ? (
-          <div className="p-4">
-            <TableSkeleton rows={4} columns={5} />
-          </div>
-        ) : reportQuery.isError ? null : transactions.length === 0 ? (
-          <p className="p-8 text-center text-xs text-slate-500">
-            Belum ada transaksi kas masuk, biaya, atau payroll pada periode {reportMonth}.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-2.5">Tanggal</th>
-                  <th className="px-4 py-2.5">Jenis</th>
-                  <th className="px-4 py-2.5">Referensi</th>
-                  <th className="px-4 py-2.5">Keterangan</th>
-                  <th className="px-4 py-2.5 text-right">Nominal</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {transactions.map((trx) => (
-                  <tr key={trx.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-2.5 whitespace-nowrap">{formatDate(trx.date)}</td>
-                    <td className="px-4 py-2.5">
-                      <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          trx.type === "Kas Masuk"
-                            ? "bg-emerald-50 text-emerald-800"
-                            : trx.type === "Payroll"
-                              ? "bg-sky-50 text-sky-800"
-                              : "bg-red-50 text-red-700"
-                        }`}
-                      >
-                        {trx.type}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700">{trx.ref}</td>
-                    <td className="px-4 py-2.5 text-slate-800">{trx.description}</td>
-                    <td
-                      className={`px-4 py-2.5 text-right font-semibold tabular-nums ${
-                        trx.amount >= 0 ? "text-emerald-800" : "text-red-700"
-                      }`}
-                    >
-                      {trx.amount >= 0 ? "+" : "-"}
-                      {formatRupiah(Math.abs(trx.amount))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {!reportQuery.isError && (
+        <DataTable
+          data={filteredTransactions}
+          columns={transactionColumns}
+          rowKey={(trx) => trx.id}
+          loading={reportQuery.isLoading}
+          searchPlaceholder="Cari referensi atau keterangan transaksi..."
+          searchKeys={(trx) => `${trx.ref} ${trx.description} ${trx.type}`}
+          emptyTitle="Belum ada transaksi"
+          emptyDescription={`Belum ada transaksi kas masuk, biaya, atau payroll pada periode ${reportMonth}.`}
+          filters={
+            <select
+              aria-label="Filter jenis transaksi laporan"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+            >
+              <option value="ALL">Semua Jenis</option>
+              <option value="Kas Masuk">Kas Masuk</option>
+              <option value="Biaya">Biaya</option>
+              <option value="Payroll">Payroll</option>
+            </select>
+          }
+        />
+      )}
     </div>
   );
 }
