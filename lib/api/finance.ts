@@ -67,6 +67,11 @@ export interface VerifyPaymentResult {
   invoice_status: PaymentStatus;
   order_status: OrderStatus;
   remaining_after: string;
+  wa_notification?: {
+    wa_log_id: number;
+    send_mode: "MANUAL_LINK" | "GATEWAY_API";
+    delivery_status: "PENDING_CLICK" | "SENT" | "FAILED";
+  } | null;
 }
 
 export interface FinanceExpenseItem {

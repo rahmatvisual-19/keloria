@@ -5,6 +5,7 @@ import { addMoney, compareMoney, subtractMoney, toDecimalString } from "@/lib/mo
 import { MonthlyFinancialReportData } from "@/lib/pdf/financial-report";
 import { prisma } from "@/lib/prisma";
 import { readPoProofMeta, readProofFile, savePoProofMeta, saveProofFile } from "@/lib/storage";
+import { tryAutoSendGatewayWhatsApp } from "@/modules/whatsapp/service";
 
 export interface FinanceActor {
   user_id: number;
@@ -183,6 +184,7 @@ export async function verifyInvoicePaymentService(
 
   let invoiceNumberForLog = `INV-${invoiceId}`;
   let orderNumberForLog = "";
+  let orderIdForWa = 0;
 
   const result = await prisma.$transaction(
     async (tx) => {
@@ -202,6 +204,7 @@ export async function verifyInvoicePaymentService(
 
       invoiceNumberForLog = invoice.invoice_number;
       orderNumberForLog = invoice.order.order_number;
+      orderIdForWa = invoice.order_id;
 
       const alreadyPaid = invoice.payments.reduce(
         (sum, p) => addMoney(sum, p.amount_paid.toString()),
@@ -298,7 +301,28 @@ export async function verifyInvoicePaymentService(
     `Memverifikasi pembayaran Rp ${toDecimalString(input.amount_paid)} (${input.payment_method}) untuk ${orderNumberForLog}.`,
   );
 
-  return result;
+  const waSent = orderIdForWa
+    ? await tryAutoSendGatewayWhatsApp(
+        {
+          event_type: "PAYMENT_VERIFIED",
+          order_id: orderIdForWa,
+          invoice_id: invoiceId,
+        },
+        actorUserId,
+        actor,
+      )
+    : null;
+
+  return {
+    ...result,
+    wa_notification: waSent
+      ? {
+          wa_log_id: waSent.wa_log_id,
+          send_mode: waSent.send_mode,
+          delivery_status: waSent.delivery_status,
+        }
+      : null,
+  };
 }
 
 export async function downloadPaymentProofService(paymentId: number) {

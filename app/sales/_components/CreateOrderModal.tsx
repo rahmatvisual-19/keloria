@@ -1,17 +1,19 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Trash2, UserPlus } from "lucide-react";
+import { CheckCircle2, Copy, ExternalLink, MessageCircle, Trash2, UserPlus } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import {
+  CreateOrderResult,
   SalesCustomer,
   SalesProduct,
   useCreateCustomerMutation,
   useCreateOrderMutation,
 } from "@/lib/api/sales";
+import { usePrepareWhatsAppMutation, WhatsAppPreparedResult } from "@/lib/api/whatsapp";
 import { formatRupiah } from "@/lib/client/format";
 import { addMoney, calculateDp50, toDecimalString } from "@/lib/money";
 import { CustomerType, OrderChannel } from "@/lib/types/domain";
@@ -34,6 +36,10 @@ function CreateOrderModalBody({
   const { showToast } = useToast();
   const createOrderMutation = useCreateOrderMutation();
   const createCustomerMutation = useCreateCustomerMutation();
+  const prepareWaMutation = usePrepareWhatsAppMutation();
+
+  const [createdOrderResult, setCreatedOrderResult] = useState<CreateOrderResult | null>(null);
+  const [waPreview, setWaPreview] = useState<WhatsAppPreparedResult | null>(null);
 
   const defaultCust = activeCustomers[0];
   const defaultProd = activeProducts[0];
@@ -184,7 +190,6 @@ function CreateOrderModalBody({
         items: draftItems,
       });
 
-      onClose();
       const isB2B = result.order.order_channel === "PO_Besar";
       showToast(
         `Pesanan ${result.order.order_number} berhasil disimpan`,
@@ -193,21 +198,145 @@ function CreateOrderModalBody({
           ? `Invoice DP 50% (${result.invoice.invoice_number}) senilai ${formatRupiah(result.invoice.total_billed)} terbit otomatis.`
           : `Invoice FULL (${result.invoice.invoice_number}) senilai ${formatRupiah(result.invoice.total_billed)} terbit & stok online diperbarui.`,
       );
+      setCreatedOrderResult(result);
     } catch (err) {
       setFormError(extractErrorMessage(err, "Gagal menyimpan pesanan."));
     }
   };
 
-  const isBusy = createOrderMutation.isPending || createCustomerMutation.isPending;
+  const handlePrepareOrderWa = async () => {
+    if (!createdOrderResult) return;
+    try {
+      const prepared = await prepareWaMutation.mutateAsync({
+        event_type: "ORDER_CREATED",
+        order_id: createdOrderResult.order.order_id,
+        invoice_id: createdOrderResult.invoice.invoice_id,
+      });
+      setWaPreview(prepared);
+      if (prepared.delivery_status === "SENT") {
+        showToast("Info order berhasil dikirim otomatis via WhatsApp Gateway", "success");
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal menyiapkan pesan WhatsApp."), "error");
+    }
+  };
+
+  const isBusy =
+    createOrderMutation.isPending || createCustomerMutation.isPending || prepareWaMutation.isPending;
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Buat Pesanan Baru"
+      title={createdOrderResult ? "Pesanan Berhasil Disimpan" : "Buat Pesanan Baru"}
       size="2xl"
       preventClose={isBusy}
     >
+      {createdOrderResult ? (
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-emerald-950">
+                Pesanan {createdOrderResult.order.order_number} tercatat!
+              </p>
+              <p>
+                Total Pesanan:{" "}
+                <strong className="tabular-nums">
+                  {formatRupiah(createdOrderResult.order.total_amount)}
+                </strong>{" "}
+                • Invoice <strong>{createdOrderResult.invoice.invoice_number}</strong> (
+                {createdOrderResult.invoice.invoice_type === "DP_50"
+                  ? "DP 50%"
+                  : "Bayar Penuh"}
+                ):{" "}
+                <strong className="tabular-nums">
+                  {formatRupiah(createdOrderResult.invoice.total_billed)}
+                </strong>
+              </p>
+              <p className="text-emerald-800">
+                Kirim ringkasan pesanan &amp; tagihan ke pelanggan lewat WhatsApp Bisnis Keloria
+                sekarang.
+              </p>
+            </div>
+          </div>
+
+          {!waPreview ? (
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+              <LoadingButton
+                variant="secondary"
+                onClick={onClose}
+                disabled={prepareWaMutation.isPending}
+                className="w-full sm:w-auto"
+              >
+                Tutup
+              </LoadingButton>
+              <LoadingButton
+                type="button"
+                variant="primary"
+                icon={<MessageCircle className="h-4 w-4" />}
+                loading={prepareWaMutation.isPending}
+                loadingText="Menyiapkan pesan WA..."
+                onClick={handlePrepareOrderWa}
+                className="w-full sm:w-auto"
+              >
+                Kirim Info Order via WA
+              </LoadingButton>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <span>
+                  Tujuan: <strong className="text-slate-900">{waPreview.recipient_name}</strong> (+
+                  {waPreview.recipient_phone})
+                </span>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900">
+                  {waPreview.delivery_status === "SENT"
+                    ? "Terkirim Otomatis"
+                    : "Siap Kirim via WA Bisnis"}
+                </span>
+              </div>
+              <div className="rounded-xl border border-emerald-200 bg-[#e7ffdb]/60 p-4 text-xs leading-relaxed whitespace-pre-wrap text-slate-800">
+                {waPreview.message_text}
+              </div>
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
+                <LoadingButton
+                  variant="secondary"
+                  icon={<Copy className="h-3.5 w-3.5" />}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(waPreview.message_text);
+                      showToast("Teks pesan WA disalin", "info");
+                    } catch {
+                      showToast("Gagal menyalin pesan", "error");
+                    }
+                  }}
+                  className="w-full sm:w-auto"
+                >
+                  Salin Pesan
+                </LoadingButton>
+                <a
+                  href={waPreview.wa_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 sm:w-auto"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Buka WhatsApp &amp; Kirim
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+                <LoadingButton
+                  variant="secondary"
+                  onClick={onClose}
+                  className="w-full sm:w-auto"
+                >
+                  Selesai
+                </LoadingButton>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField label="Kanal & Skema Pembayaran" required>
@@ -486,6 +615,7 @@ function CreateOrderModalBody({
             </LoadingButton>
           </div>
         </form>
+      )}
     </Modal>
   );
 }

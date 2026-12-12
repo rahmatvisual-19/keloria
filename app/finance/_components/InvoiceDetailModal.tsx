@@ -1,12 +1,14 @@
 "use client";
 
-import React from "react";
-import { ExternalLink, FileText } from "lucide-react";
+import React, { useState } from "react";
+import { ExternalLink, FileText, MessageCircle } from "lucide-react";
 import { LoadingButton } from "@/components/ui/LoadingButton";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
+import { WhatsAppPreviewModal } from "@/components/ui/WhatsAppPreviewModal";
 import { FinanceInvoiceItem } from "@/lib/api/finance";
+import { usePrepareWhatsAppMutation, WhatsAppPreparedResult } from "@/lib/api/whatsapp";
 import { formatDate, formatRupiah } from "@/lib/client/format";
 import { openProtectedDocument } from "@/lib/client/http";
 import { subtractMoney } from "@/lib/money";
@@ -19,6 +21,8 @@ interface InvoiceDetailModalProps {
 
 export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps) {
   const { showToast } = useToast();
+  const prepareWaMutation = usePrepareWhatsAppMutation();
+  const [waPreview, setWaPreview] = useState<WhatsAppPreparedResult | null>(null);
 
   const isOrderCancelled = invoice?.order.order_status === "Dibatalkan";
   const shippingBilled = invoice?.shipping_cost_billed ?? "0.00";
@@ -53,6 +57,23 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
     }
   };
 
+  const handleSendPaymentWa = async () => {
+    if (!invoice) return;
+    try {
+      const prepared = await prepareWaMutation.mutateAsync({
+        event_type: "PAYMENT_VERIFIED",
+        order_id: invoice.order_id,
+        invoice_id: invoice.invoice_id,
+      });
+      setWaPreview(prepared);
+      if (prepared.delivery_status === "SENT") {
+        showToast("Konfirmasi pembayaran terkirim otomatis via WhatsApp Gateway", "success");
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal menyiapkan pesan WhatsApp."), "error");
+    }
+  };
+
   return (
     <Modal
       open={invoice !== null}
@@ -76,6 +97,19 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
       }
       footer={
         <>
+          {invoice && invoice.payments.length > 0 && (
+            <LoadingButton
+              variant="secondary"
+              size="sm"
+              icon={<MessageCircle className="h-3.5 w-3.5 text-emerald-700" />}
+              loading={prepareWaMutation.isPending}
+              loadingText="Menyiapkan WA..."
+              onClick={handleSendPaymentWa}
+              className="w-full sm:w-auto"
+            >
+              Kirim Konfirmasi Bayar via WA
+            </LoadingButton>
+          )}
           <LoadingButton
             variant="secondary"
             size="sm"
@@ -178,6 +212,12 @@ export function InvoiceDetailModal({ invoice, onClose }: InvoiceDetailModalProps
         </div>
         </div>
       )}
+
+      <WhatsAppPreviewModal
+        data={waPreview}
+        title="Kirim Konfirmasi Pembayaran via WhatsApp Bisnis"
+        onClose={() => setWaPreview(null)}
+      />
     </Modal>
   );
 }

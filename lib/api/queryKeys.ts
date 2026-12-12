@@ -24,5 +24,6 @@ export const queryKeys = {
   attendanceMe: ["attendance", "me"] as const,
   attendanceTeam: ["attendance", "team"] as const,
   attendanceSettings: ["attendance", "settings"] as const,
+  whatsappLogs: ["whatsapp", "logs"] as const,
 };
 

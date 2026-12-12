@@ -1,14 +1,22 @@
 "use client";
 
-import React from "react";
-import { Copy, Loader2 } from "lucide-react";
+import React, { useState } from "react";
+import { Copy, Loader2, MessageCircle } from "lucide-react";
+import { LoadingButton } from "@/components/ui/LoadingButton";
 import { Modal } from "@/components/ui/Modal";
 import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
+import { WhatsAppPreviewModal } from "@/components/ui/WhatsAppPreviewModal";
 import { useOrderDetailQuery } from "@/lib/api/sales";
+import {
+  ApiWhatsAppPrepareEventType,
+  usePrepareWhatsAppMutation,
+  useWhatsAppLogsQuery,
+  WhatsAppPreparedResult,
+} from "@/lib/api/whatsapp";
 import { formatDateTime, formatRupiah } from "@/lib/client/format";
-import { formatChannelLabel } from "./utils";
+import { extractErrorMessage, formatChannelLabel } from "./utils";
 
 interface OrderDetailModalProps {
   orderId: number | null;
@@ -18,7 +26,36 @@ interface OrderDetailModalProps {
 export function OrderDetailModal({ orderId, onClose }: OrderDetailModalProps) {
   const { showToast } = useToast();
   const orderDetailQuery = useOrderDetailQuery(orderId);
+  const waLogsQuery = useWhatsAppLogsQuery(
+    { order_id: orderId ?? undefined, limit: 10 },
+    orderId !== null,
+  );
+  const prepareWaMutation = usePrepareWhatsAppMutation();
+  const [waPreview, setWaPreview] = useState<WhatsAppPreparedResult | null>(null);
+  const [preparingEvent, setPreparingEvent] = useState<ApiWhatsAppPrepareEventType | null>(null);
+
   const orderDetail = orderDetailQuery.data;
+  const waLogs = waLogsQuery.data ?? [];
+  const latestWaLog = waLogs[0] ?? null;
+
+  const handleTriggerWa = async (eventType: ApiWhatsAppPrepareEventType) => {
+    if (!orderDetail) return;
+    setPreparingEvent(eventType);
+    try {
+      const prepared = await prepareWaMutation.mutateAsync({
+        event_type: eventType,
+        order_id: orderDetail.order_id,
+      });
+      setWaPreview(prepared);
+      if (prepared.delivery_status === "SENT") {
+        showToast("Pesan WhatsApp terkirim otomatis melalui gateway", "success");
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal menyiapkan pesan WhatsApp."), "error");
+    } finally {
+      setPreparingEvent(null);
+    }
+  };
 
   const copyValue = async (label: string, value: string) => {
     try {
@@ -74,6 +111,61 @@ export function OrderDetailModal({ orderId, onClose }: OrderDetailModalProps) {
         />
       ) : (
         <div className="space-y-5">
+          {/* Panel Aksi & Riwayat WhatsApp Bisnis Keloria */}
+          <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                <MessageCircle className="h-4 w-4 text-emerald-700" />
+                WhatsApp Bisnis Keloria
+              </p>
+              {latestWaLog ? (
+                <p className="text-[11px] text-emerald-900">
+                  Terakhir ({latestWaLog.event_type.replaceAll("_", " ")}):{" "}
+                  <strong>{formatDateTime(latestWaLog.created_at)}</strong> •{" "}
+                  <span className="rounded bg-white px-1.5 py-0.5 font-semibold text-emerald-800">
+                    {latestWaLog.delivery_status === "SENT"
+                      ? "Terkirim"
+                      : latestWaLog.delivery_status === "FAILED"
+                        ? "Gagal Gateway"
+                        : "Disiapkan"}
+                  </span>
+                </p>
+              ) : (
+                <p className="text-[11px] text-emerald-800">
+                  Belum ada pesan WA yang dibuat/dikirim untuk pesanan ini.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <LoadingButton
+                type="button"
+                size="sm"
+                variant="primary"
+                icon={<MessageCircle className="h-3.5 w-3.5" />}
+                loading={prepareWaMutation.isPending && preparingEvent === "ORDER_CREATED"}
+                loadingText="Menyiapkan..."
+                disabled={prepareWaMutation.isPending}
+                onClick={() => void handleTriggerWa("ORDER_CREATED")}
+              >
+                Kirim Info Order via WA
+              </LoadingButton>
+              {orderDetail.tracking_number && (
+                <LoadingButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  icon={<MessageCircle className="h-3.5 w-3.5" />}
+                  loading={prepareWaMutation.isPending && preparingEvent === "ORDER_SHIPPED"}
+                  loadingText="Menyiapkan..."
+                  disabled={prepareWaMutation.isPending}
+                  onClick={() => void handleTriggerWa("ORDER_SHIPPED")}
+                >
+                  Kirim WA Resi
+                </LoadingButton>
+              )}
+            </div>
+          </div>
+
           <div className="grid gap-4 text-xs sm:grid-cols-2">
             <div className="rounded-lg bg-slate-50 p-3">
               <p className="font-semibold text-slate-700">Penerima &amp; Alamat</p>
@@ -210,6 +302,16 @@ export function OrderDetailModal({ orderId, onClose }: OrderDetailModalProps) {
           </div>
         </div>
       )}
+
+      <WhatsAppPreviewModal
+        data={waPreview}
+        title={
+          waPreview?.event_type === "ORDER_SHIPPED"
+            ? "Kirim Nomor Resi via WhatsApp Bisnis"
+            : "Kirim Info Pesanan via WhatsApp Bisnis"
+        }
+        onClose={() => setWaPreview(null)}
+      />
     </Modal>
   );
 }

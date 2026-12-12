@@ -51,6 +51,12 @@ export interface ScmOrder {
   has_po: boolean;
   has_received_po: boolean;
   requires_supplier_po: boolean;
+  last_shipped_wa: {
+    wa_log_id: number;
+    send_mode: "MANUAL_LINK" | "GATEWAY_API";
+    delivery_status: "PENDING_CLICK" | "SENT" | "FAILED";
+    created_at: string;
+  } | null;
   customer: {
     customer_id: number;
     customer_name: string;
@@ -137,6 +143,11 @@ export interface AdvanceOrderStatusResult {
     invoice_id: number;
     invoice_number: string;
     total_billed: string;
+  } | null;
+  wa_notification?: {
+    wa_log_id: number;
+    send_mode: "MANUAL_LINK" | "GATEWAY_API";
+    delivery_status: "PENDING_CLICK" | "SENT" | "FAILED";
   } | null;
 }
 
