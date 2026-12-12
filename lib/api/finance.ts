@@ -130,18 +130,21 @@ export interface FinanceMonthlyReportData {
   summary: FinanceFinancialSummary;
   payments: {
     date: string;
+    created_at?: string;
     invoice_number: string;
     term_type: string;
     amount_paid: string;
   }[];
   expenses: {
     date: string;
+    created_at?: string;
     category: string;
     description: string;
     amount: string;
   }[];
   payrolls: {
     date: string;
+    created_at?: string;
     employee_name: string;
     payment_type: string;
     net_amount: string;

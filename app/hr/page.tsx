@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Lock, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { Lock, Pencil, Plus, ShieldAlert } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { ActionMenu } from "@/components/ui/ActionMenu";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { EmployeeFormModal, EmployeeFormValues } from "@/components/ui/EmployeeFormModal";
 import { FormField } from "@/components/ui/FormField";
@@ -20,7 +19,6 @@ import {
   ApiPayrollRow,
   useCreateEmployeeMutation,
   useCreatePayrollMutation,
-  useDeletePayrollMutation,
   useEmployeesQuery,
   usePayrollsQuery,
   useUpdateEmployeeMutation,
@@ -46,7 +44,6 @@ export default function HrPage() {
   const createEmployeeMutation = useCreateEmployeeMutation();
   const updateEmployeeMutation = useUpdateEmployeeMutation();
   const createPayrollMutation = useCreatePayrollMutation();
-  const deletePayrollMutation = useDeletePayrollMutation();
 
   const employees = useMemo(
     () => employeesQuery.data?.items ?? [],
@@ -60,7 +57,6 @@ export default function HrPage() {
   const [activeTab, setActiveTab] = useState<HrTab>("employees");
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
   const [editingEmployee, setEditingEmployee] = useState<ApiEmployeeRow | null>(null);
-  const [deletingPayroll, setDeletingPayroll] = useState<ApiPayrollRow | null>(null);
 
   // Form Payroll (Owner-only)
   const [selectedEmpId, setSelectedEmpId] = useState<string>("");
@@ -229,20 +225,6 @@ export default function HrPage() {
     }
   };
 
-  const handleConfirmDeletePayroll = async () => {
-    if (!deletingPayroll) return;
-    try {
-      await deletePayrollMutation.mutateAsync(deletingPayroll.payroll_id);
-      showToast("Catatan penggajian berhasil dihapus");
-      setDeletingPayroll(null);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : "Gagal menghapus catatan penggajian.",
-        "error",
-      );
-    }
-  };
-
   const employeeColumns: ColumnDef<ApiEmployeeRow>[] = [
     {
       key: "name",
@@ -365,24 +347,6 @@ export default function HrPage() {
       align: "right",
       render: (p) => (
         <span className="font-bold text-emerald-900">{formatRupiah(p.net_amount)}</span>
-      ),
-    },
-    {
-      key: "action",
-      header: "Aksi",
-      align: "center",
-      render: (p) => (
-        <ActionMenu
-          ariaLabel={`Aksi payroll ${p.employee.full_name}`}
-          items={[
-            {
-              label: "Hapus Catatan",
-              icon: <Trash2 className="h-3.5 w-3.5" />,
-              variant: "danger",
-              onClick: () => setDeletingPayroll(p),
-            },
-          ]}
-        />
       ),
     },
   ];
@@ -647,21 +611,6 @@ export default function HrPage() {
           setModalMode(null);
           setEditingEmployee(null);
         }}
-      />
-
-      <ConfirmDialog
-        open={deletingPayroll !== null}
-        title="Hapus Catatan Penggajian?"
-        description={
-          deletingPayroll
-            ? `Catatan ${formatPayrollTypeLabel(deletingPayroll.payment_type)} milik ${deletingPayroll.employee.full_name} sebesar ${formatRupiah(deletingPayroll.net_amount)} akan dihapus permanen dan laporan keuangan akan diperbarui.`
-            : ""
-        }
-        confirmLabel="Ya, Hapus"
-        danger
-        loading={deletePayrollMutation.isPending}
-        onConfirm={handleConfirmDeletePayroll}
-        onClose={() => setDeletingPayroll(null)}
       />
     </AppLayout>
   );

@@ -732,18 +732,21 @@ export async function getMonthlyFinancialReportService(
     summary,
     payments: payments.map((p) => ({
       date: p.payment_date.toISOString(),
+      created_at: p.created_at.toISOString(),
       invoice_number: p.invoice.invoice_number,
       term_type: p.term_type,
       amount_paid: toDecimalString(p.amount_paid.toString()),
     })),
     expenses: expenses.map((e) => ({
       date: e.expense_date.toISOString(),
+      created_at: e.created_at.toISOString(),
       category: e.category,
       description: e.description,
       amount: toDecimalString(e.amount.toString()),
     })),
     payrolls: payrolls.map((pr) => ({
       date: pr.payment_date.toISOString(),
+      created_at: pr.created_at.toISOString(),
       employee_name: pr.employee.full_name,
       payment_type: pr.payment_type,
       net_amount: toDecimalString(pr.net_amount.toString()),

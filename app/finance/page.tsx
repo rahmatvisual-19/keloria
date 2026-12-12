@@ -3,6 +3,8 @@
 import React, { useMemo, useState } from "react";
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Eye,
   FileText,
@@ -97,7 +99,23 @@ export default function FinancePage() {
   );
 
   const pendingPoQuery = usePendingPoQuery(canViewFinance);
-  const pendingPos = pendingPoQuery.data?.items ?? [];
+  const pendingPos = useMemo(
+    () => pendingPoQuery.data?.items ?? [],
+    [pendingPoQuery.data],
+  );
+  const [pendingPoPage, setPendingPoPage] = useState(1);
+  const [pendingPoJump, setPendingPoJump] = useState("");
+  const pendingPoPageSize = 4;
+  const pendingPoTotalPages = Math.max(1, Math.ceil(pendingPos.length / pendingPoPageSize));
+  const currentPendingPoPage = Math.min(pendingPoPage, pendingPoTotalPages);
+  const pagedPendingPos = useMemo(
+    () =>
+      pendingPos.slice(
+        (currentPendingPoPage - 1) * pendingPoPageSize,
+        currentPendingPoPage * pendingPoPageSize,
+      ),
+    [pendingPos, currentPendingPoPage],
+  );
 
   const deleteExpenseMutation = useDeleteExpenseMutation();
 
@@ -466,7 +484,7 @@ export default function FinancePage() {
                 </div>
               </div>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {pendingPos.map((po) => (
+                {pagedPendingPos.map((po) => (
                   <div
                     key={po.po_id}
                     className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 text-xs shadow-2xs"
@@ -501,6 +519,68 @@ export default function FinancePage() {
                   </div>
                 ))}
               </div>
+              {pendingPoTotalPages > 1 && (
+                <div className="mt-3 flex flex-col items-center justify-between gap-2 border-t border-amber-200/80 pt-3 text-xs text-amber-900 sm:flex-row">
+                  <span>
+                    Menampilkan {(currentPendingPoPage - 1) * pendingPoPageSize + 1}–
+                    {Math.min(currentPendingPoPage * pendingPoPageSize, pendingPos.length)} dari{" "}
+                    {pendingPos.length} PO menunggu
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPendingPoPage((p) => Math.max(1, p - 1))}
+                      disabled={currentPendingPoPage <= 1}
+                      aria-label="Halaman PO sebelumnya"
+                      className="inline-flex items-center rounded-md border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-50 disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="px-2 font-medium tabular-nums">
+                      Hal {currentPendingPoPage} / {pendingPoTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingPoPage((p) => Math.min(pendingPoTotalPages, p + 1))
+                      }
+                      disabled={currentPendingPoPage >= pendingPoTotalPages}
+                      aria-label="Halaman PO berikutnya"
+                      className="inline-flex items-center rounded-md border border-amber-300 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-50 disabled:opacity-40"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const num = Math.floor(Number(pendingPoJump));
+                        if (Number.isFinite(num) && num >= 1 && num <= pendingPoTotalPages) {
+                          setPendingPoPage(num);
+                          setPendingPoJump("");
+                        }
+                      }}
+                      className="ml-1 flex items-center gap-1"
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={pendingPoTotalPages}
+                        value={pendingPoJump}
+                        onChange={(e) => setPendingPoJump(e.target.value)}
+                        placeholder="Hal"
+                        aria-label="Lompat ke halaman PO"
+                        className="w-14 rounded-md border border-amber-300 bg-white px-2 py-1 text-center text-xs tabular-nums"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium text-amber-900 hover:bg-amber-50"
+                      >
+                        Go
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

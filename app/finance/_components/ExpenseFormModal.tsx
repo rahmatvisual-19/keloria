@@ -67,7 +67,11 @@ function ExpenseFormModalBody({
     const effectiveDate = expenseDate || getTodayWib();
     const payload = {
       category,
-      expense_date: effectiveDate ? `${effectiveDate}T12:00:00+07:00` : undefined,
+      expense_date: effectiveDate
+        ? effectiveDate === getTodayWib() && !editingExpense
+          ? new Date().toISOString()
+          : `${effectiveDate}T12:00:00+07:00`
+        : undefined,
       description: description.trim(),
       amount: toDecimalString(numeric),
     };
@@ -107,7 +111,6 @@ function ExpenseFormModalBody({
               >
                 <option value="Operasional">Operasional</option>
                 <option value="Kemasan">Kemasan</option>
-                <option value="Ongkir">Ongkir</option>
                 <option value="Lain">Lain</option>
               </select>
             </FormField>
