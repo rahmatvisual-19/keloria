@@ -25,6 +25,31 @@ interface ReportTransactionRow {
   amount: number;
 }
 
+function toWibDateKey(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function getDisplayTimestamp(dateIso: string, createdAtIso: string): string {
+  const trxDateKey = toWibDateKey(dateIso);
+  const createdDate = new Date(createdAtIso);
+  if (Number.isNaN(createdDate.getTime())) return dateIso;
+  const wibTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(createdDate);
+  return `${trxDateKey}T${wibTime}+07:00`;
+}
+
 export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
   const [reportMonth, setReportMonth] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("ALL");
@@ -73,7 +98,7 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
         amount: -Number(pr.net_amount),
       })),
     ].sort((a, b) => {
-      const dateDiff = new Date(b.date).getTime() - new Date(a.date).getTime();
+      const dateDiff = toWibDateKey(b.date).localeCompare(toWibDateKey(a.date));
       if (dateDiff !== 0) return dateDiff;
       return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
     });
@@ -107,7 +132,7 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
       header: "Tanggal & Waktu",
       render: (trx) => (
         <span className="text-xs whitespace-nowrap text-slate-700 tabular-nums">
-          {formatDateTime(trx.date)}
+          {formatDateTime(getDisplayTimestamp(trx.date, trx.created_at))}
         </span>
       ),
     },
