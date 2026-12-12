@@ -6,6 +6,7 @@ import { addMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import { RoleName } from "@/lib/types/domain";
 import {
+  assertPayrollImmutable,
   computePayrollNet,
   normalizePayrollType,
   resolveEmployeeCreationPolicy,
@@ -249,7 +250,7 @@ export async function listPayrollsService(query: ListPayrollsQuery) {
         employee: { select: { user_id: true, full_name: true, employment_type: true } },
         recorder: { select: { user_id: true, full_name: true } },
       },
-      orderBy: { payment_date: "desc" },
+      orderBy: [{ payment_date: "desc" }, { created_at: "desc" }],
       skip,
       take: query.limit,
     }),
@@ -340,30 +341,8 @@ export async function createPayrollService(
   };
 }
 
-export async function deletePayrollService(payrollId: number, actor?: HrActorMeta) {
-  const existing = await prisma.payroll.findUnique({
-    where: { payroll_id: payrollId },
-    include: { employee: { select: { full_name: true } } },
-  });
-  if (!existing) throw new NotFoundError("Data penggajian tidak ditemukan.");
-
-  await prisma.$transaction(async (tx) => {
-    await tx.payroll.delete({ where: { payroll_id: payrollId } });
-
-    if (actor) {
-      await recordActivityLog(
-        {
-          userId: actor.user_id,
-          actorName: actor.full_name,
-          actorRole: actor.role_name,
-          moduleCode: "HR",
-          action: "DEACTIVATE",
-          entityRef: `PAY-${payrollId}`,
-          description: `Menghapus catatan penggajian #${payrollId} milik ${existing.employee.full_name}.`,
-        },
-        tx,
-      );
-    }
-  });
-  return { payroll_id: payrollId, deleted: true };
+export async function deletePayrollService(_payrollId: number, _actor?: HrActorMeta) {
+  void _payrollId;
+  void _actor;
+  assertPayrollImmutable();
 }

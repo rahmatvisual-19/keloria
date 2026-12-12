@@ -48,6 +48,7 @@ async function safeRecordFinanceActivity(
   }
 }
 import {
+  assertPaymentDateNotBeforeToday,
   calculateMonthlyFinancialSummary,
   evaluatePaymentVerification,
   normalizeExpenseCategory,
@@ -177,6 +178,7 @@ export async function verifyInvoicePaymentService(
       "Bukti pembayaran wajib diunggah (.jpg, .jpeg, .png, atau .pdf).",
     );
   }
+  assertPaymentDateNotBeforeToday(input.payment_date);
   const storedProofPath = await saveProofFile(proofFile);
 
   let invoiceNumberForLog = `INV-${invoiceId}`;
@@ -366,6 +368,7 @@ export async function verifyPoPaymentService(
   if (!proofFile || proofFile.size === 0) {
     throw new BadRequestError("Bukti pembayaran PO wajib diunggah (.jpg, .jpeg, .png, atau .pdf).");
   }
+  assertPaymentDateNotBeforeToday(input.payment_date);
 
   const storedProofKey = await saveProofFile(proofFile);
   const paymentDate = input.payment_date ? new Date(input.payment_date) : new Date();
@@ -697,16 +700,16 @@ export async function getMonthlyFinancialReportService(
     prisma.invoicePayment.findMany({
       where: { payment_date: { gte: start, lt: end } },
       include: { invoice: { select: { invoice_number: true } } },
-      orderBy: { payment_date: "asc" },
+      orderBy: [{ payment_date: "desc" }, { created_at: "desc" }],
     }),
     prisma.expense.findMany({
       where: { expense_date: { gte: start, lt: end } },
-      orderBy: { expense_date: "asc" },
+      orderBy: [{ expense_date: "desc" }, { created_at: "desc" }],
     }),
     prisma.payroll.findMany({
       where: { payment_date: { gte: start, lt: end } },
       include: { employee: { select: { full_name: true } } },
-      orderBy: { payment_date: "asc" },
+      orderBy: [{ payment_date: "desc" }, { created_at: "desc" }],
     }),
     prisma.invoice.findMany({
       where: {

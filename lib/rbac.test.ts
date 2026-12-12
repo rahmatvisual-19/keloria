@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { ForbiddenError, TooManyRequestsError, UnauthorizedError } from "./errors";
 import { enforceLoginRateLimit, resetLoginRateLimit } from "./rate-limit";
-import { applyPermissionOverrides, assertAccess } from "./rbac";
+import {
+  applyPermissionOverrides,
+  assertAccess,
+  normalizePermissionFlags,
+  resolveUserPermissionOverride,
+} from "./rbac";
 import { ROLE_PERMISSION_DEFAULTS, RoleName } from "./types/domain";
 
 function makeUser(role: RoleName, status: "Aktif" | "Nonaktif" = "Aktif") {
@@ -74,20 +79,39 @@ describe("Matriks RBAC 4 Role (lib/rbac.ts)", () => {
     expect(() => assertAccess(inactivePegawai, {})).toThrow(UnauthorizedError);
   });
 
-  it("menggabungkan override user_permissions untuk non-Owner dan tetap mengunci Owner", () => {
+  it("menggabungkan override user_permissions untuk non-Owner, menegakkan aturan berjenjang View, dan tetap mengunci Owner", () => {
     const pklBase = ROLE_PERMISSION_DEFAULTS["Anak PKL"];
-    const mergedPkl = applyPermissionOverrides(pklBase, "Anak PKL", [
+    // Ketika View = false, Create/Edit/Delete otomatis ikut dipaksa false
+    const mergedPklViewOff = applyPermissionOverrides(pklBase, "Anak PKL", [
       {
         module_code: "FINANCE",
         can_view: false,
         can_create: null,
         can_edit: true,
+        can_delete: true,
+      },
+    ]);
+    expect(mergedPklViewOff.FINANCE).toEqual({
+      view: false,
+      create: false,
+      edit: false,
+      delete: false,
+    });
+    expect(mergedPklViewOff.SALES.create).toBe(true);
+
+    // Ketika View = true, override Edit diperbolehkan
+    const mergedPklViewOn = applyPermissionOverrides(pklBase, "Anak PKL", [
+      {
+        module_code: "FINANCE",
+        can_view: true,
+        can_create: null,
+        can_edit: true,
         can_delete: null,
       },
     ]);
-    expect(mergedPkl.FINANCE.view).toBe(false);
-    expect(mergedPkl.FINANCE.edit).toBe(true);
-    expect(mergedPkl.SALES.create).toBe(true);
+    expect(mergedPklViewOn.FINANCE.view).toBe(true);
+    expect(mergedPklViewOn.FINANCE.edit).toBe(true);
+    expect(mergedPklViewOn.FINANCE.create).toBe(false);
 
     const ownerBase = ROLE_PERMISSION_DEFAULTS.Owner;
     const mergedOwner = applyPermissionOverrides(ownerBase, "Owner", [
@@ -101,6 +125,74 @@ describe("Matriks RBAC 4 Role (lib/rbac.ts)", () => {
     ]);
     expect(mergedOwner.FINANCE.view).toBe(true);
     expect(mergedOwner.FINANCE.delete).toBe(true);
+  });
+
+  it("menegakkan aturan berjenjang View -> C/E/D pada normalizePermissionFlags dan resolveUserPermissionOverride", () => {
+    // 1. Role permission flags: View = false memaksa C/E/D = false
+    expect(
+      normalizePermissionFlags({
+        can_view: false,
+        can_create: true,
+        can_edit: true,
+        can_delete: true,
+      }),
+    ).toEqual({
+      can_view: false,
+      can_create: false,
+      can_edit: false,
+      can_delete: false,
+    });
+
+    expect(
+      normalizePermissionFlags({
+        can_view: true,
+        can_create: true,
+        can_edit: false,
+        can_delete: false,
+      }),
+    ).toEqual({
+      can_view: true,
+      can_create: true,
+      can_edit: false,
+      can_delete: false,
+    });
+
+    // 2. Pegawai (default FINANCE: V=true, C=true, E=true, D=false) dimatikan View-nya
+    const pegawaiFinanceDefault = ROLE_PERMISSION_DEFAULTS.Pegawai.FINANCE;
+    const turnedOff = resolveUserPermissionOverride(pegawaiFinanceDefault, null, {
+      can_view: false,
+    });
+    expect(turnedOff).toEqual({
+      can_view: false,
+      can_create: false,
+      can_edit: false,
+      can_delete: null, // sama dengan default false
+      isEmpty: false,
+    });
+
+    // 3. Anak PKL (default HR: V=false, C=false, E=false, D=false) tidak bisa diberi Edit jika View masih false
+    const pklHrDefault = ROLE_PERMISSION_DEFAULTS["Anak PKL"].HR;
+    const illegalEditWithoutView = resolveUserPermissionOverride(pklHrDefault, null, {
+      can_edit: true,
+    });
+    expect(illegalEditWithoutView.isEmpty).toBe(true);
+
+    // 4. Anak PKL diberi View=true lalu Edit=true pada HR, kemudian View dimatikan -> kembali bersih (isEmpty)
+    const grantedHr = resolveUserPermissionOverride(pklHrDefault, null, {
+      can_view: true,
+      can_edit: true,
+    });
+    expect(grantedHr).toEqual({
+      can_view: true,
+      can_create: null,
+      can_edit: true,
+      can_delete: null,
+      isEmpty: false,
+    });
+    const revokedHr = resolveUserPermissionOverride(pklHrDefault, grantedHr, {
+      can_view: false,
+    });
+    expect(revokedHr.isEmpty).toBe(true);
   });
 });
 

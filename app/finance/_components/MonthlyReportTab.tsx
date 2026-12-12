@@ -7,6 +7,10 @@ import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { CardGridSkeleton } from "@/components/ui/Skeleton";
 import { useMonthlyReportQuery } from "@/lib/api/finance";
 import { formatDateTime, formatRupiah } from "@/lib/client/format";
+import {
+  compareMonthlyReportTransactions,
+  getMonthlyReportDisplayTimestamp,
+} from "@/modules/finance/rules";
 import { formatExpenseCategoryLabel, getCurrentMonthWib } from "./utils";
 
 interface MonthlyReportTabProps {
@@ -23,31 +27,6 @@ interface ReportTransactionRow {
   ref: string;
   description: string;
   amount: number;
-}
-
-function toWibDateKey(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
-function getDisplayTimestamp(dateIso: string, createdAtIso: string): string {
-  const trxDateKey = toWibDateKey(dateIso);
-  const createdDate = new Date(createdAtIso);
-  if (Number.isNaN(createdDate.getTime())) return dateIso;
-  const wibTime = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Jakarta",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(createdDate);
-  return `${trxDateKey}T${wibTime}+07:00`;
 }
 
 export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
@@ -97,11 +76,7 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
         description: `${pr.employee_name} — ${pr.payment_type.replaceAll("_", " ")}`,
         amount: -Number(pr.net_amount),
       })),
-    ].sort((a, b) => {
-      const dateDiff = toWibDateKey(b.date).localeCompare(toWibDateKey(a.date));
-      if (dateDiff !== 0) return dateDiff;
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    });
+    ].sort(compareMonthlyReportTransactions);
   }, [reportQuery.data]);
 
   const filteredTransactions = useMemo(() => {
@@ -132,7 +107,7 @@ export function MonthlyReportTab({ isManagerOrOwner }: MonthlyReportTabProps) {
       header: "Tanggal & Waktu",
       render: (trx) => (
         <span className="text-xs whitespace-nowrap text-slate-700 tabular-nums">
-          {formatDateTime(getDisplayTimestamp(trx.date, trx.created_at))}
+          {formatDateTime(getMonthlyReportDisplayTimestamp(trx.date, trx.created_at))}
         </span>
       ),
     },

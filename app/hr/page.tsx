@@ -34,6 +34,15 @@ function formatPayrollTypeLabel(raw: ApiPayrollRow["payment_type"]): string {
   return raw.replaceAll("_", " ");
 }
 
+function getTodayWib(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
 export default function HrPage() {
   const { isOwner, can, isAuthLoading } = useAuthSession();
   const { showToast } = useToast();
@@ -72,9 +81,15 @@ export default function HrPage() {
   useEffect(() => {
     const id = window.setTimeout(() => {
       const now = new Date();
-      setPaymentDate((prev) => prev || now.toISOString().slice(0, 10));
+      setPaymentDate((prev) => prev || getTodayWib());
       setPeriodLabel(
-        (prev) => prev || now.toLocaleDateString("id-ID", { month: "short", year: "numeric" }),
+        (prev) =>
+          prev ||
+          now.toLocaleDateString("id-ID", {
+            timeZone: "Asia/Jakarta",
+            month: "short",
+            year: "numeric",
+          }),
       );
     }, 0);
     return () => window.clearTimeout(id);
@@ -206,7 +221,7 @@ export default function HrPage() {
     try {
       await createPayrollMutation.mutateAsync({
         user_id: Number(activeEmpId),
-        payment_date: paymentDate || new Date().toISOString().slice(0, 10),
+        payment_date: paymentDate || getTodayWib(),
         payment_type: payType,
         gross_amount: toDecimalString(Number(gross) || 0),
         kasbon_deduction: toDecimalString(Number(kasbon) || 0),

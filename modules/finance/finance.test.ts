@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { BadRequestError } from "@/lib/errors";
 import { MAX_PROOF_FILE_BYTES, validateProofFileMeta } from "@/lib/storage";
-import { calculateMonthlyFinancialSummary, evaluatePaymentVerification } from "./rules";
+import {
+  assertPaymentDateNotBeforeToday,
+  calculateMonthlyFinancialSummary,
+  compareMonthlyReportTransactions,
+  evaluatePaymentVerification,
+  getMonthlyReportDisplayTimestamp,
+} from "./rules";
+import { verifyPaymentSchema, verifyPoPaymentSchema } from "./schema";
 
 describe("Aturan Bisnis Modul Finance & Validasi Upload (modules/finance)", () => {
   it("memvalidasi bukti bayar: menerima jpg/jpeg/png/pdf <= 2 MB dan menolak format/ukuran ilegal", () => {
@@ -86,5 +93,60 @@ describe("Aturan Bisnis Modul Finance & Validasi Upload (modules/finance)", () =
     expect(summary.kas_keluar).toBe("8420000.00");
     expect(summary.piutang).toBe("3255000.00");
     expect(summary.laba_rugi_bersih).toBe("330000.00");
+  });
+
+  it("membatasi metode pembayaran hanya Transfer Bank, QRIS, atau Tunai dan menolak tanggal sebelum hari ini", () => {
+    for (const method of ["Transfer Bank", "QRIS", "Tunai"] as const) {
+      expect(
+        verifyPaymentSchema.safeParse({ amount_paid: "100000.00", payment_method: method }).success,
+      ).toBe(true);
+      expect(verifyPoPaymentSchema.safeParse({ payment_method: method }).success).toBe(true);
+    }
+
+    for (const invalidMethod of ["Transfer BCA", "E-Wallet", "Giro"]) {
+      expect(
+        verifyPaymentSchema.safeParse({ amount_paid: "100000.00", payment_method: invalidMethod })
+          .success,
+      ).toBe(false);
+      expect(verifyPoPaymentSchema.safeParse({ payment_method: invalidMethod }).success).toBe(false);
+    }
+
+    const now = new Date("2026-12-12T08:00:00+07:00");
+    expect(() => assertPaymentDateNotBeforeToday("2026-12-12T01:00:00+07:00", now)).not.toThrow();
+    expect(() => assertPaymentDateNotBeforeToday("2026-12-13T12:00:00+07:00", now)).not.toThrow();
+    expect(() => assertPaymentDateNotBeforeToday("2026-12-11T12:00:00+07:00", now)).toThrow(
+      BadRequestError,
+    );
+  });
+
+  it("mengurutkan transaksi laporan bulanan menurut tanggal WIB DESC lalu created_at DESC", () => {
+    const items = [
+      {
+        id: "payroll-lama",
+        date: "2026-12-12T00:00:00.000Z",
+        created_at: "2026-12-12T02:00:00.000Z", // 09:00 WIB
+      },
+      {
+        id: "expense-kemarin",
+        date: "2026-12-11T12:00:00+07:00",
+        created_at: "2026-12-12T10:00:00.000Z", // 17:00 WIB tapi tanggal transaksi 11 Des
+      },
+      {
+        id: "payment-terbaru",
+        date: "2026-12-12T08:30:00.000Z", // 15:30 WIB
+        created_at: "2026-12-12T08:30:00.000Z",
+      },
+    ];
+
+    const sorted = [...items].sort(compareMonthlyReportTransactions);
+    expect(sorted.map((x) => x.id)).toEqual([
+      "payment-terbaru",
+      "payroll-lama",
+      "expense-kemarin",
+    ]);
+
+    expect(
+      getMonthlyReportDisplayTimestamp("2026-12-12T00:00:00.000Z", "2026-12-12T02:15:30.000Z"),
+    ).toBe("2026-12-12T09:15:30+07:00");
   });
 });

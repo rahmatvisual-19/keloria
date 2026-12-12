@@ -93,6 +93,75 @@ export function calculateMonthlyFinancialSummary(params: {
   };
 }
 
+export const ALLOWED_PAYMENT_METHODS = ["Transfer Bank", "QRIS", "Tunai"] as const;
+
+export function toWibDateKey(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return typeof value === "string" ? value.slice(0, 10) : "";
+  }
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+/**
+ * Memastikan tanggal verifikasi pembayaran tidak lebih awal dari hari ini (WIB).
+ */
+export function assertPaymentDateNotBeforeToday(
+  paymentDate: string | Date | undefined,
+  now: Date = new Date(),
+): void {
+  if (!paymentDate) return;
+  const parsed = paymentDate instanceof Date ? paymentDate : new Date(paymentDate);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new BadRequestError("Format tanggal pembayaran tidak valid.");
+  }
+  const paymentDayWib = toWibDateKey(parsed);
+  const todayWib = toWibDateKey(now);
+  if (paymentDayWib < todayWib) {
+    throw new BadRequestError("Tanggal pembayaran tidak boleh sebelum hari ini.");
+  }
+}
+
+/**
+ * Menggabungkan tanggal transaksi (WIB) dengan jam pencatatan aktual (`created_at`)
+ * agar tampilan waktu & pengurutan laporan bulanan presisi hingga detik.
+ */
+export function getMonthlyReportDisplayTimestamp(dateIso: string, createdAtIso: string): string {
+  const trxDateKey = toWibDateKey(dateIso);
+  const createdDate = new Date(createdAtIso);
+  if (Number.isNaN(createdDate.getTime())) return dateIso;
+  const wibTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(createdDate);
+  return `${trxDateKey}T${wibTime}+07:00`;
+}
+
+/**
+ * Comparator DESC untuk rincian transaksi laporan bulanan:
+ * 1) tanggal transaksi (WIB) terbaru dulu,
+ * 2) tie-breaker timestamp pencatatan aktual (`created_at`) terbaru dulu.
+ */
+export function compareMonthlyReportTransactions(
+  a: { date: string; created_at: string },
+  b: { date: string; created_at: string },
+): number {
+  const dateDiff = toWibDateKey(b.date).localeCompare(toWibDateKey(a.date));
+  if (dateDiff !== 0) return dateDiff;
+  const createdB = new Date(b.created_at).getTime();
+  const createdA = new Date(a.created_at).getTime();
+  if (Number.isNaN(createdB) || Number.isNaN(createdA)) return 0;
+  return createdB - createdA;
+}
+
 export function normalizeExpenseCategory(
   category: string,
 ): "Pembelian_Supplier" | "Ongkir" | "Kemasan" | "Operasional" | "Lain" {

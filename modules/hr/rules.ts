@@ -84,3 +84,12 @@ export function normalizePayrollType(
   if (raw === "Upah Mingguan" || raw === "Upah_Mingguan") return "Upah_Mingguan";
   return "Kasbon";
 }
+
+/**
+ * Menjaga integritas histori penggajian: catatan payroll yang sudah tersimpan tidak boleh dihapus.
+ */
+export function assertPayrollImmutable(): never {
+  throw new BadRequestError(
+    "Riwayat penggajian bersifat permanen dan tidak dapat dihapus agar histori keuangan tetap utuh.",
+  );
+}

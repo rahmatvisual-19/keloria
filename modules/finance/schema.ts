@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { paginationQuerySchema } from "@/lib/validate";
+import { ALLOWED_PAYMENT_METHODS } from "./rules";
 
 export const financeIdParamSchema = z.object({
   id: z.coerce.number().int().positive("ID tidak valid."),
@@ -18,16 +19,20 @@ export const listInvoicesQuerySchema = paginationQuerySchema.extend({
   order_id: z.coerce.number().int().positive().optional(),
 });
 
+const paymentMethodField = z.enum(ALLOWED_PAYMENT_METHODS, {
+  message: "Metode pembayaran harus Transfer Bank, QRIS, atau Tunai.",
+});
+
 export const verifyPaymentSchema = z.object({
   amount_paid: positiveMoneyField,
   payment_date: z.string().trim().optional(),
-  payment_method: z.string().trim().min(2, "Metode pembayaran wajib diisi.").max(60),
+  payment_method: paymentMethodField,
   proof_note: z.string().trim().max(500).optional().nullable(),
 });
 
 export const verifyPoPaymentSchema = z.object({
   payment_date: z.string().trim().optional(),
-  payment_method: z.string().trim().min(2, "Metode pembayaran wajib diisi.").max(60),
+  payment_method: paymentMethodField,
   proof_note: z.string().trim().max(500).optional().nullable(),
 });
 

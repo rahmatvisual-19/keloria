@@ -47,6 +47,11 @@ function VerifyPoPaymentModalBody({
       return;
     }
 
+    if (minDate && paymentDate && paymentDate < minDate) {
+      setSubmitError("Tanggal pembayaran tidak boleh sebelum hari ini.");
+      return;
+    }
+
     const fd = new FormData();
     if (paymentDate) {
       const isoDate =

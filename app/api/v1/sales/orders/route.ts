@@ -5,9 +5,9 @@ import { createOrderSchema, listOrdersQuerySchema } from "@/modules/sales/schema
 import { createOrderService, listOrdersService } from "@/modules/sales/service";
 
 export const GET = withAuth(
-  async (request) => {
+  async (request, { user }) => {
     const query = parseQuery(request, listOrdersQuerySchema);
-    const result = await listOrdersService(query);
+    const result = await listOrdersService(query, user.user_id);
     return paginated(result.items, result.total, result.page, result.limit);
   },
   { permission: ["SALES", "view"] },

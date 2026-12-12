@@ -160,16 +160,3 @@ export function useCreatePayrollMutation() {
     },
   });
 }
-
-export function useDeletePayrollMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payrollId: number) =>
-      http.delete<{ payroll_id: number; deleted: boolean }>(`/api/v1/hr/payrolls/${payrollId}`),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.payrolls });
-      void qc.invalidateQueries({ queryKey: queryKeys.cashflow });
-      void qc.invalidateQueries({ queryKey: ["reports", "financial"] });
-    },
-  });
-}

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { BadRequestError, ForbiddenError } from "@/lib/errors";
-import { computePayrollNet, resolveEmployeeCreationPolicy, sanitizeEmployeeForRole } from "./rules";
+import {
+  assertPayrollImmutable,
+  computePayrollNet,
+  resolveEmployeeCreationPolicy,
+  sanitizeEmployeeForRole,
+} from "./rules";
 
 describe("Aturan Bisnis Modul HR (modules/hr/rules.ts)", () => {
   it("menyembunyikan base_salary untuk non-Owner (Manager/SDM) dan menampilkannya bagi Owner", () => {
@@ -69,5 +74,9 @@ describe("Aturan Bisnis Modul HR (modules/hr/rules.ts)", () => {
       requestedBaseSalary: "4800000",
     });
     expect(ownerRes.base_salary).toBe("4800000.00");
+  });
+
+  it("menolak penghapusan histori penggajian agar riwayat keuangan tetap utuh", () => {
+    expect(() => assertPayrollImmutable()).toThrow(BadRequestError);
   });
 });

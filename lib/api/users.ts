@@ -150,6 +150,7 @@ export function useUpdateRolePermissionMutation() {
     }) => http.patch<unknown>("/api/v1/roles/permissions", payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.rolePermissions });
+      qc.invalidateQueries({ queryKey: ["users", "permissions"] });
       qc.invalidateQueries({ queryKey: queryKeys.userLogs });
       qc.invalidateQueries({ queryKey: queryKeys.me });
     },

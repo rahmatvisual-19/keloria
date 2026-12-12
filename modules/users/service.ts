@@ -4,7 +4,13 @@ import { hashPassword } from "@/lib/auth";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
-import { applyPermissionOverrides, getRolePermissions, invalidateRbacCache } from "@/lib/rbac";
+import {
+  applyPermissionOverrides,
+  getRolePermissions,
+  invalidateRbacCache,
+  normalizePermissionFlags,
+  resolveUserPermissionOverride,
+} from "@/lib/rbac";
 import { ModuleCode, RoleName } from "@/lib/types/domain";
 import {
   findAllRolesWithPermissions,
@@ -309,6 +315,13 @@ export async function updateRolePermissionService(
     throw new ForbiddenError("Izin untuk role Owner terkunci dan tidak dapat diubah.");
   }
 
+  const normalized = normalizePermissionFlags({
+    can_view: input.can_view,
+    can_create: input.can_create,
+    can_edit: input.can_edit,
+    can_delete: input.can_delete,
+  });
+
   const updated = await prisma.rolePermission.upsert({
     where: {
       role_id_module_id: {
@@ -317,18 +330,18 @@ export async function updateRolePermissionService(
       },
     },
     update: {
-      can_view: input.can_view,
-      can_create: input.can_create,
-      can_edit: input.can_edit,
-      can_delete: input.can_delete,
+      can_view: normalized.can_view,
+      can_create: normalized.can_create,
+      can_edit: normalized.can_edit,
+      can_delete: normalized.can_delete,
     },
     create: {
       role_id: input.role_id,
       module_id: input.module_id,
-      can_view: input.can_view,
-      can_create: input.can_create,
-      can_edit: input.can_edit,
-      can_delete: input.can_delete,
+      can_view: normalized.can_view,
+      can_create: normalized.can_create,
+      can_edit: normalized.can_edit,
+      can_delete: normalized.can_delete,
     },
     include: { module: true },
   });
@@ -413,28 +426,58 @@ export async function upsertUserPermissionService(
     throw new NotFoundError("Modul tidak ditemukan.");
   }
 
-  await prisma.userPermission.upsert({
+  const roleDefault = await getRolePermissions(user.role_id);
+  const existingOverride = await prisma.userPermission.findUnique({
     where: {
       user_id_module_id: {
         user_id: userId,
         module_id: mod.module_id,
       },
     },
-    update: {
-      ...(input.can_view !== undefined ? { can_view: input.can_view } : {}),
-      ...(input.can_create !== undefined ? { can_create: input.can_create } : {}),
-      ...(input.can_edit !== undefined ? { can_edit: input.can_edit } : {}),
-      ...(input.can_delete !== undefined ? { can_delete: input.can_delete } : {}),
-    },
-    create: {
-      user_id: userId,
-      module_id: mod.module_id,
-      can_view: input.can_view ?? null,
-      can_create: input.can_create ?? null,
-      can_edit: input.can_edit ?? null,
-      can_delete: input.can_delete ?? null,
-    },
   });
+
+  const resolved = resolveUserPermissionOverride(roleDefault[input.module_code], existingOverride, {
+    can_view: input.can_view,
+    can_create: input.can_create,
+    can_edit: input.can_edit,
+    can_delete: input.can_delete,
+  });
+
+  if (resolved.isEmpty) {
+    if (existingOverride) {
+      await prisma.userPermission.delete({
+        where: {
+          user_id_module_id: {
+            user_id: userId,
+            module_id: mod.module_id,
+          },
+        },
+      });
+    }
+  } else {
+    await prisma.userPermission.upsert({
+      where: {
+        user_id_module_id: {
+          user_id: userId,
+          module_id: mod.module_id,
+        },
+      },
+      update: {
+        can_view: resolved.can_view,
+        can_create: resolved.can_create,
+        can_edit: resolved.can_edit,
+        can_delete: resolved.can_delete,
+      },
+      create: {
+        user_id: userId,
+        module_id: mod.module_id,
+        can_view: resolved.can_view,
+        can_create: resolved.can_create,
+        can_edit: resolved.can_edit,
+        can_delete: resolved.can_delete,
+      },
+    });
+  }
 
   if (actor) {
     await recordActivityLog({

@@ -26,6 +26,82 @@ function createEmptyMatrix(): PermissionMatrix {
   };
 }
 
+export interface ModulePermissionFlags {
+  can_view: boolean;
+  can_create: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+}
+
+/**
+ * Aturan berjenjang RBAC: jika `can_view` bernilai `false`,
+ * maka `can_create`, `can_edit`, dan `can_delete` otomatis ikut dipaksa `false`.
+ */
+export function normalizePermissionFlags(flags: ModulePermissionFlags): ModulePermissionFlags {
+  if (!flags.can_view) {
+    return {
+      can_view: false,
+      can_create: false,
+      can_edit: false,
+      can_delete: false,
+    };
+  }
+  return { ...flags };
+}
+
+export interface UserPermissionOverridePatch {
+  can_view?: boolean | null;
+  can_create?: boolean | null;
+  can_edit?: boolean | null;
+  can_delete?: boolean | null;
+}
+
+export interface NormalizedUserOverride {
+  can_view: boolean | null;
+  can_create: boolean | null;
+  can_edit: boolean | null;
+  can_delete: boolean | null;
+  isEmpty: boolean;
+}
+
+/**
+ * Menghitung nilai kolom `user_permissions` yang konsisten terhadap `roleDefault`
+ * dan menegakkan aturan berjenjang: jika izin efektif `view` adalah `false`,
+ * maka izin efektif `create`, `edit`, dan `delete` otomatis ikut `false`.
+ */
+export function resolveUserPermissionOverride(
+  roleDefault: Record<PermissionAction, boolean>,
+  existing: UserPermissionOverridePatch | null | undefined,
+  patch: UserPermissionOverridePatch,
+): NormalizedUserOverride {
+  const merged = {
+    can_view: patch.can_view !== undefined ? patch.can_view : (existing?.can_view ?? null),
+    can_create: patch.can_create !== undefined ? patch.can_create : (existing?.can_create ?? null),
+    can_edit: patch.can_edit !== undefined ? patch.can_edit : (existing?.can_edit ?? null),
+    can_delete: patch.can_delete !== undefined ? patch.can_delete : (existing?.can_delete ?? null),
+  };
+
+  const effective = normalizePermissionFlags({
+    can_view: merged.can_view ?? roleDefault.view,
+    can_create: merged.can_create ?? roleDefault.create,
+    can_edit: merged.can_edit ?? roleDefault.edit,
+    can_delete: merged.can_delete ?? roleDefault.delete,
+  });
+
+  const can_view = effective.can_view === roleDefault.view ? null : effective.can_view;
+  const can_create = effective.can_create === roleDefault.create ? null : effective.can_create;
+  const can_edit = effective.can_edit === roleDefault.edit ? null : effective.can_edit;
+  const can_delete = effective.can_delete === roleDefault.delete ? null : effective.can_delete;
+
+  return {
+    can_view,
+    can_create,
+    can_edit,
+    can_delete,
+    isEmpty: can_view === null && can_create === null && can_edit === null && can_delete === null,
+  };
+}
+
 /**
  * Memuat matriks izin `role_permissions` untuk suatu `role_id` dari DB (dengan cache singkat).
  */
@@ -45,11 +121,17 @@ export async function getRolePermissions(roleId: number): Promise<PermissionMatr
   for (const row of rows) {
     const code = row.module.module_code as ModuleCode;
     if (code in matrix) {
+      const normalized = normalizePermissionFlags({
+        can_view: row.can_view,
+        can_create: row.can_create,
+        can_edit: row.can_edit,
+        can_delete: row.can_delete,
+      });
       matrix[code] = {
-        view: row.can_view,
-        create: row.can_create,
-        edit: row.can_edit,
-        delete: row.can_delete,
+        view: normalized.can_view,
+        create: normalized.can_create,
+        edit: normalized.can_edit,
+        delete: normalized.can_delete,
       };
     }
   }
@@ -86,6 +168,11 @@ export function applyPermissionOverrides(
     if (ov.can_create !== null) merged[ov.module_code].create = ov.can_create;
     if (ov.can_edit !== null) merged[ov.module_code].edit = ov.can_edit;
     if (ov.can_delete !== null) merged[ov.module_code].delete = ov.can_delete;
+    if (!merged[ov.module_code].view) {
+      merged[ov.module_code].create = false;
+      merged[ov.module_code].edit = false;
+      merged[ov.module_code].delete = false;
+    }
   }
 
   return merged;
