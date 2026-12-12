@@ -4,6 +4,7 @@ import { generateDocumentNumber } from "@/lib/doc-number";
 import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { addMoney, calculateSettlement, multiplyMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import { tryAutoSendGatewayWhatsApp } from "@/modules/whatsapp/service";
 
 export interface ScmActor {
   user_id: number;
@@ -315,6 +316,17 @@ export async function listScmOrdersService(actorUserId?: number) {
           payment_status: true,
         },
       },
+      whatsapp_logs: {
+        where: { event_type: "ORDER_SHIPPED" },
+        orderBy: { created_at: "desc" },
+        take: 1,
+        select: {
+          wa_log_id: true,
+          send_mode: true,
+          delivery_status: true,
+          created_at: true,
+        },
+      },
     },
     orderBy: { order_date: "desc" },
     take: 150,
@@ -349,6 +361,17 @@ export async function listScmOrdersService(actorUserId?: number) {
       has_po: hasPo,
       has_received_po: hasReceivedPo,
       requires_supplier_po: requiresSupplierPo,
+      last_shipped_wa: o.whatsapp_logs[0]
+        ? {
+            wa_log_id: o.whatsapp_logs[0].wa_log_id,
+            send_mode: o.whatsapp_logs[0].send_mode as "MANUAL_LINK" | "GATEWAY_API",
+            delivery_status: o.whatsapp_logs[0].delivery_status as
+              | "PENDING_CLICK"
+              | "SENT"
+              | "FAILED",
+            created_at: o.whatsapp_logs[0].created_at.toISOString(),
+          }
+        : null,
       customer: o.customer,
       items: o.items.map((it) => ({
         order_item_id: it.order_item_id,
@@ -772,7 +795,25 @@ export async function advanceOrderStatusService(
     }.`,
   );
 
-  return result;
+  const waSent =
+    input.to_status === "Dikirim"
+      ? await tryAutoSendGatewayWhatsApp(
+          { event_type: "ORDER_SHIPPED", order_id: orderId },
+          actorUserId,
+          actor,
+        )
+      : null;
+
+  return {
+    ...result,
+    wa_notification: waSent
+      ? {
+          wa_log_id: waSent.wa_log_id,
+          send_mode: waSent.send_mode,
+          delivery_status: waSent.delivery_status,
+        }
+      : null,
+  };
 }
 
 // ============================================================================

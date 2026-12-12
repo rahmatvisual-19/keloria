@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Clock, Eye, GripVertical } from "lucide-react";
+import { ArrowRight, Clock, Eye, GripVertical, MessageCircle } from "lucide-react";
 import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
@@ -10,7 +10,9 @@ import { QueryErrorState } from "@/components/ui/QueryErrorState";
 import { KanbanSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useToast } from "@/components/ui/Toast";
+import { WhatsAppPreviewModal } from "@/components/ui/WhatsAppPreviewModal";
 import { ScmOrder, useUpdateOrderStatusMutation } from "@/lib/api/scm";
+import { usePrepareWhatsAppMutation, WhatsAppPreparedResult } from "@/lib/api/whatsapp";
 import { formatDate, formatDateTime, formatRupiah } from "@/lib/client/format";
 import { OrderStatus } from "@/lib/types/domain";
 import { getShippedDurationInfo } from "@/modules/scm/rules";
@@ -54,8 +56,11 @@ export function KanbanTab({
 }: KanbanTabProps) {
   const { showToast } = useToast();
   const updateStatusMutation = useUpdateOrderStatusMutation();
+  const prepareWaMutation = usePrepareWhatsAppMutation();
 
   const [advancingOrderId, setAdvancingOrderId] = useState<number | null>(null);
+  const [waLoadingOrderId, setWaLoadingOrderId] = useState<number | null>(null);
+  const [waPreviewData, setWaPreviewData] = useState<WhatsAppPreparedResult | null>(null);
   const [draggedOrderId, setDraggedOrderId] = useState<number | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<OrderStatus | null>(null);
 
@@ -205,13 +210,29 @@ export function KanbanTab({
         },
       });
 
+      const toastDetail = res.settlement_invoice
+        ? `Invoice Pelunasan ${res.settlement_invoice.invoice_number} (${formatRupiah(res.settlement_invoice.total_billed)}) terbit otomatis di Finance.`
+        : res.wa_notification?.delivery_status === "SENT"
+          ? "Notifikasi WhatsApp nomor resi otomatis terkirim ke pelanggan."
+          : undefined;
+
       showToast(
         `${res.order_number} pindah ke ${res.order_status.replaceAll("_", " ")}`,
         "success",
-        res.settlement_invoice
-          ? `Invoice Pelunasan ${res.settlement_invoice.invoice_number} (${formatRupiah(res.settlement_invoice.total_billed)}) terbit otomatis di Finance.`
-          : undefined,
+        toastDetail,
       );
+
+      if (targetStatus === "Dikirim" && res.wa_notification?.delivery_status !== "SENT") {
+        try {
+          const prepared = await prepareWaMutation.mutateAsync({
+            event_type: "ORDER_SHIPPED",
+            order_id: order.order_id,
+          });
+          setWaPreviewData(prepared);
+        } catch {
+          // Jangan blokir transisi jika nomor WA pelanggan belum valid
+        }
+      }
       return true;
     } catch (err) {
       const msg = extractErrorMessage(err, "Gagal memindahkan status pesanan.");
@@ -302,6 +323,24 @@ export function KanbanTab({
     );
     if (ok) {
       setPendingTransition(null);
+    }
+  };
+
+  const handleOpenShippedWa = async (order: ScmOrder) => {
+    setWaLoadingOrderId(order.order_id);
+    try {
+      const prepared = await prepareWaMutation.mutateAsync({
+        event_type: "ORDER_SHIPPED",
+        order_id: order.order_id,
+      });
+      setWaPreviewData(prepared);
+      if (prepared.delivery_status === "SENT") {
+        showToast("Notifikasi WA resi terkirim otomatis via gateway", "success");
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err, "Gagal menyiapkan pesan WA resi."), "error");
+    } finally {
+      setWaLoadingOrderId(null);
     }
   };
 
@@ -561,10 +600,37 @@ export function KanbanTab({
                             </p>
                           );
                         })()}
+                      {colStatus === "Dikirim" && order.last_shipped_wa && (
+                        <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-800">
+                          <MessageCircle className="h-3 w-3 shrink-0" />
+                          <span>
+                            {order.last_shipped_wa.delivery_status === "SENT"
+                              ? `WA Resi terkirim (${formatDate(order.last_shipped_wa.created_at)})`
+                              : `WA Resi disiapkan (${formatDate(order.last_shipped_wa.created_at)})`}
+                          </span>
+                        </p>
+                      )}
                       {colStatus === "Siap_Kirim" && !order.settlement_paid && (
                         <p className="mt-2 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
                           Menunggu pelunasan Lunas sebelum dikirim
                         </p>
+                      )}
+                      {colStatus === "Dikirim" && order.tracking_number && (
+                        <LoadingButton
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          icon={<MessageCircle className="h-3.5 w-3.5 text-emerald-700" />}
+                          loading={
+                            prepareWaMutation.isPending && waLoadingOrderId === order.order_id
+                          }
+                          loadingText="Menyiapkan WA..."
+                          disabled={prepareWaMutation.isPending}
+                          onClick={() => void handleOpenShippedWa(order)}
+                          className="mt-2.5 w-full py-1.5"
+                        >
+                          {order.last_shipped_wa ? "Kirim Ulang WA Resi" : "Kirim WA Resi"}
+                        </LoadingButton>
                       )}
                       {canEditScm && (
                         <LoadingButton
@@ -821,6 +887,13 @@ export function KanbanTab({
           </form>
         )}
       </Modal>
+
+      <WhatsAppPreviewModal
+        data={waPreviewData}
+        title="Kirim Nomor Resi via WhatsApp Bisnis"
+        actionLabel="Buka WhatsApp & Kirim Resi"
+        onClose={() => setWaPreviewData(null)}
+      />
     </div>
   );
 }
