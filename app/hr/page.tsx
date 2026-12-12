@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Lock, Pencil, Plus, ShieldAlert } from "lucide-react";
+import { Eye, Lock, Pencil, Plus, ShieldAlert } from "lucide-react";
 import { AppLayout } from "@/components/layouts/AppLayout";
 import { useAuthSession } from "@/components/providers/AuthSessionProvider";
 import { ActionMenu } from "@/components/ui/ActionMenu";
@@ -9,6 +9,7 @@ import { ColumnDef, DataTable } from "@/components/ui/DataTable";
 import { EmployeeFormModal, EmployeeFormValues } from "@/components/ui/EmployeeFormModal";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
+import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CardGridSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -57,6 +58,7 @@ export default function HrPage() {
   const [activeTab, setActiveTab] = useState<HrTab>("employees");
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
   const [editingEmployee, setEditingEmployee] = useState<ApiEmployeeRow | null>(null);
+  const [detailPayroll, setDetailPayroll] = useState<ApiPayrollRow | null>(null);
 
   // Form Payroll (Owner-only)
   const [selectedEmpId, setSelectedEmpId] = useState<string>("");
@@ -333,20 +335,44 @@ export default function HrPage() {
       key: "gross",
       header: "Bruto",
       align: "right",
-      render: (p) => <span>{formatRupiah(p.gross_amount)}</span>,
+      render: (p) => (
+        <span className="whitespace-nowrap tabular-nums">{formatRupiah(p.gross_amount)}</span>
+      ),
     },
     {
       key: "kasbon",
       header: "Potongan Kasbon",
       align: "right",
-      render: (p) => <span className="text-red-700">{formatRupiah(p.kasbon_deduction)}</span>,
+      render: (p) => (
+        <span className="whitespace-nowrap text-red-700 tabular-nums">
+          {formatRupiah(p.kasbon_deduction)}
+        </span>
+      ),
     },
     {
       key: "net",
       header: "Net Diterima",
       align: "right",
       render: (p) => (
-        <span className="font-bold text-emerald-900">{formatRupiah(p.net_amount)}</span>
+        <span className="font-bold whitespace-nowrap text-emerald-900 tabular-nums">
+          {formatRupiah(p.net_amount)}
+        </span>
+      ),
+    },
+    {
+      key: "detail",
+      header: "Detail",
+      align: "center",
+      render: (p) => (
+        <button
+          type="button"
+          onClick={() => setDetailPayroll(p)}
+          aria-label={`Lihat detail penggajian ${p.employee.full_name}`}
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+        >
+          <Eye className="h-3.5 w-3.5" />
+          Lihat Detail
+        </button>
       ),
     },
   ];
@@ -402,7 +428,7 @@ export default function HrPage() {
       {activeTab === "payroll" &&
         (isOwner ? (
           <div className="grid gap-6 lg:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <h2 className="text-base font-bold text-slate-900">Input Penggajian / Kasbon</h2>
               <form onSubmit={handleSavePayroll} className="mt-4 space-y-3.5">
                 <FormField label="Pekerja" required>
@@ -426,7 +452,7 @@ export default function HrPage() {
                   </select>
                 </FormField>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <FormField label="Jenis Pembayaran" required>
                     <select
                       value={payType}
@@ -450,7 +476,7 @@ export default function HrPage() {
                   </FormField>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <FormField label="Bruto (Rp)" required>
                     <input
                       type="number"
@@ -510,7 +536,7 @@ export default function HrPage() {
               </form>
             </div>
 
-            <div className="space-y-4 lg:col-span-2">
+            <div className="min-w-0 space-y-4 lg:col-span-2">
               {payrollsQuery.isLoading ? (
                 <CardGridSkeleton count={3} columns={3} />
               ) : (
@@ -612,6 +638,101 @@ export default function HrPage() {
           setEditingEmployee(null);
         }}
       />
+
+      <Modal
+        open={detailPayroll !== null}
+        onClose={() => setDetailPayroll(null)}
+        size="md"
+        title={
+          detailPayroll ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span>Detail Transaksi Penggajian</span>
+              <StatusBadge
+                status={formatPayrollTypeLabel(detailPayroll.payment_type)}
+                label={formatPayrollTypeLabel(detailPayroll.payment_type)}
+              />
+            </div>
+          ) : (
+            "Detail Transaksi Penggajian"
+          )
+        }
+        subtitle={
+          detailPayroll
+            ? `Tanggal Bayar: ${formatDate(detailPayroll.payment_date)}${
+                detailPayroll.recorder ? ` • Dicatat oleh ${detailPayroll.recorder.full_name}` : ""
+              }`
+            : undefined
+        }
+        footer={
+          <LoadingButton
+            variant="primary"
+            size="sm"
+            onClick={() => setDetailPayroll(null)}
+            className="w-full sm:w-auto"
+          >
+            Tutup
+          </LoadingButton>
+        }
+      >
+        {detailPayroll && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3.5 sm:grid-cols-2">
+              <div>
+                <p className="text-slate-500">Nama Pegawai</p>
+                <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                  {detailPayroll.employee.full_name}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Periode</p>
+                <p className="mt-0.5 text-sm font-medium text-slate-800">
+                  {detailPayroll.period_label ?? "-"}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Tanggal Pembayaran</p>
+                <p className="mt-0.5 font-medium text-slate-800 tabular-nums">
+                  {formatDate(detailPayroll.payment_date)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Jenis Pembayaran</p>
+                <p className="mt-0.5 font-medium text-slate-800">
+                  {formatPayrollTypeLabel(detailPayroll.payment_type)}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="flex items-center justify-between gap-2 text-slate-600">
+                <span>Gaji Kotor (Bruto)</span>
+                <span className="font-semibold whitespace-nowrap text-slate-900 tabular-nums">
+                  {formatRupiah(detailPayroll.gross_amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-slate-600">
+                <span>Potongan Kasbon</span>
+                <span className="font-semibold whitespace-nowrap text-red-700 tabular-nums">
+                  -{formatRupiah(detailPayroll.kasbon_deduction)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-sm font-bold text-emerald-900">
+                <span>Gaji Bersih (Net Diterima)</span>
+                <span className="whitespace-nowrap tabular-nums">
+                  {formatRupiah(detailPayroll.net_amount)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <p className="font-semibold text-slate-700">Catatan</p>
+              <p className="mt-1 break-words whitespace-pre-wrap text-slate-800">
+                {detailPayroll.notes?.trim() ? detailPayroll.notes : "-"}
+              </p>
+            </div>
+          </div>
+        )}
+      </Modal>
     </AppLayout>
   );
 }
