@@ -12,6 +12,17 @@ const nonNegativeMoney = z.union([
 
 const positiveMoney = nonNegativeMoney.refine((v) => Number(v) > 0, "Nominal harus lebih dari 0.");
 
+const optionalPhoneField = z
+  .string()
+  .trim()
+  .max(30, "Nomor telepon maksimal 30 digit.")
+  .refine((val) => val === "" || /^\d+$/.test(val), {
+    message: "Nomor telepon hanya boleh berisi angka (0-9).",
+  })
+  .transform((val) => (val === "" ? null : val))
+  .optional()
+  .nullable();
+
 export const listEmployeesQuerySchema = paginationQuerySchema.extend({
   employment_type: z.enum(["Tetap", "PKL"]).optional(),
   status: z.enum(["Aktif", "Nonaktif"]).optional(),
@@ -23,7 +34,7 @@ export const listEmployeesQuerySchema = paginationQuerySchema.extend({
  */
 export const updateEmployeeNonSensitiveSchema = z.object({
   full_name: z.string().trim().min(2, "Nama lengkap minimal 2 karakter.").max(120).optional(),
-  phone: z.string().trim().max(30).optional().nullable(),
+  phone: optionalPhoneField,
   employment_type: z.enum(["Tetap", "PKL"]).optional(),
   pay_scheme: z.enum(["Bulanan", "Mingguan"]).optional(),
   start_date: z
@@ -36,6 +47,9 @@ export const updateEmployeeNonSensitiveSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal selesai tidak valid (YYYY-MM-DD).")
     .optional()
     .nullable(),
+}).refine((data) => !data.start_date || !data.end_date || data.end_date >= data.start_date, {
+  message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai kerja.",
+  path: ["end_date"],
 });
 
 /**
@@ -44,7 +58,7 @@ export const updateEmployeeNonSensitiveSchema = z.object({
 export const createEmployeeSchema = z.object({
   role_name: z.enum(["Owner", "Manager/SDM", "Pegawai", "Anak PKL"]),
   full_name: z.string().trim().min(2, "Nama lengkap minimal 2 karakter.").max(120),
-  phone: z.string().trim().max(30).optional().nullable(),
+  phone: optionalPhoneField,
   employment_type: z.enum(["Tetap", "PKL"]),
   pay_scheme: z.enum(["Bulanan", "Mingguan"]),
   start_date: z
@@ -65,6 +79,9 @@ export const createEmployeeSchema = z.object({
     .regex(/^[a-zA-Z0-9._-]+$/, "Username hanya boleh huruf, angka, titik, garis bawah, atau strip."),
   password: z.string().min(8, "Kata sandi minimal 8 karakter.").max(128),
   base_salary: nonNegativeMoney.optional(),
+}).refine((data) => !data.start_date || !data.end_date || data.end_date >= data.start_date, {
+  message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai kerja.",
+  path: ["end_date"],
 });
 
 export const listPayrollsQuerySchema = paginationQuerySchema.extend({

@@ -34,6 +34,80 @@ function formatPayrollTypeLabel(raw: ApiPayrollRow["payment_type"]): string {
   return raw.replaceAll("_", " ");
 }
 
+const MONTH_NAMES_ID = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
+function getWeekOfMonthFromDate(yyyyMmDd: string): string {
+  const day = Number(yyyyMmDd.slice(8, 10));
+  if (!Number.isFinite(day) || day < 1) return "1";
+  return String(Math.min(5, Math.ceil(day / 7)));
+}
+
+function formatPayrollPeriodLabel(
+  periodMonth: string,
+  payType: PayrollType,
+  periodWeek: string,
+): string {
+  if (!/^\d{4}-\d{2}$/.test(periodMonth)) return "";
+  const [yearStr, monthStr] = periodMonth.split("-");
+  const monthIdx = Number(monthStr) - 1;
+  const monthName = MONTH_NAMES_ID[monthIdx];
+  if (!monthName) return "";
+  const baseLabel = `${monthName} ${yearStr}`;
+  if (payType === "Upah Mingguan") {
+    return `Minggu ${periodWeek || "1"} — ${baseLabel}`;
+  }
+  return baseLabel;
+}
+
+const SHORT_MONTH_MAP: Record<string, string> = {
+  jan: "Januari",
+  feb: "Februari",
+  mar: "Maret",
+  apr: "April",
+  mei: "Mei",
+  may: "Mei",
+  jun: "Juni",
+  jul: "Juli",
+  agu: "Agustus",
+  agt: "Agustus",
+  aug: "Agustus",
+  sep: "September",
+  okt: "Oktober",
+  oct: "Oktober",
+  nov: "November",
+  des: "Desember",
+  dec: "Desember",
+};
+
+/**
+ * Mengelompokkan `period_label` (baik bulanan maupun mingguan seperti "Minggu 2 — Desember 2026")
+ * ke label bulan standar ("Desember 2026") untuk dropdown filter bulanan.
+ */
+function extractMonthPeriodLabel(raw: string | null | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const cleaned = trimmed.replace(/^Minggu\s+\d+\s*[—-]\s*/i, "").trim();
+  const match = cleaned.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  if (match) {
+    const mapped = SHORT_MONTH_MAP[match[1].toLowerCase()];
+    if (mapped) return `${mapped} ${match[2]}`;
+  }
+  return cleaned;
+}
+
 function getTodayWib(): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Jakarta",
@@ -75,45 +149,52 @@ export default function HrPage() {
   const [payType, setPayType] = useState<PayrollType>("Gaji Bulanan");
   const [gross, setGross] = useState<string>("0");
   const [kasbon, setKasbon] = useState<string>("0");
-  const [periodLabel, setPeriodLabel] = useState<string>("");
+  const [periodMonth, setPeriodMonth] = useState<string>("");
+  const [periodWeek, setPeriodWeek] = useState<string>("1");
+  const [periodTouched, setPeriodTouched] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>("");
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      const now = new Date();
-      setPaymentDate((prev) => prev || getTodayWib());
-      setPeriodLabel(
-        (prev) =>
-          prev ||
-          now.toLocaleDateString("id-ID", {
-            timeZone: "Asia/Jakarta",
-            month: "short",
-            year: "numeric",
-          }),
-      );
+      const today = getTodayWib();
+      setPaymentDate((prev) => prev || today);
+      setPeriodMonth((prev) => prev || today.slice(0, 7));
+      setPeriodWeek((prev) => (prev ? prev : getWeekOfMonthFromDate(today)));
     }, 0);
     return () => window.clearTimeout(id);
   }, []);
+
+  const computedPeriodLabel = useMemo(
+    () => formatPayrollPeriodLabel(periodMonth, payType, periodWeek),
+    [periodMonth, payType, periodWeek],
+  );
 
   // Filter Riwayat Penggajian
   const [filterEmpId, setFilterEmpId] = useState<string>("ALL");
   const [filterPeriod, setFilterPeriod] = useState<string>("ALL");
 
-  const activeEmpId = selectedEmpId || (employees[0] ? String(employees[0].user_id) : "");
+  const activeEmpId =
+    selectedEmpId ||
+    String((employees.find((u) => u.status === "Aktif") ?? employees[0])?.user_id ?? "");
+  const selectedEmployee = useMemo(
+    () => employees.find((u) => String(u.user_id) === activeEmpId) ?? null,
+    [employees, activeEmpId],
+  );
+  const isKasbonType = payType === "Kasbon";
 
   const netPreview = useMemo(() => {
     const g = Number(gross) || 0;
-    const k = Number(kasbon) || 0;
+    const k = isKasbonType ? 0 : Number(kasbon) || 0;
     return subtractMoney(toDecimalString(Math.max(0, g)), toDecimalString(Math.max(0, k)));
-  }, [gross, kasbon]);
+  }, [gross, kasbon, isKasbonType]);
 
-  const uniquePeriods = useMemo(
+  const uniqueMonthPeriods = useMemo(
     () =>
       Array.from(
         new Set(
           payrolls
-            .map((p) => p.period_label)
-            .filter((label): label is string => Boolean(label && label.trim())),
+            .map((p) => extractMonthPeriodLabel(p.period_label))
+            .filter((label): label is string => Boolean(label)),
         ),
       ),
     [payrolls],
@@ -122,7 +203,9 @@ export default function HrPage() {
   const filteredPayrolls = useMemo(() => {
     return payrolls.filter((p) => {
       if (filterEmpId !== "ALL" && String(p.user_id) !== filterEmpId) return false;
-      if (filterPeriod !== "ALL" && (p.period_label ?? "") !== filterPeriod) return false;
+      if (filterPeriod !== "ALL" && extractMonthPeriodLabel(p.period_label) !== filterPeriod) {
+        return false;
+      }
       return true;
     });
   }, [payrolls, filterEmpId, filterPeriod]);
@@ -203,17 +286,40 @@ export default function HrPage() {
     }
   };
 
+  const isDuplicatePayrollPeriod = useMemo(() => {
+    if (!activeEmpId || payType === "Kasbon" || !computedPeriodLabel) return false;
+    const normalizedTarget = computedPeriodLabel.trim().toLowerCase();
+    return payrolls.some(
+      (p) =>
+        String(p.user_id) === activeEmpId &&
+        formatPayrollTypeLabel(p.payment_type) === payType &&
+        (p.period_label ?? "").trim().toLowerCase() === normalizedTarget,
+    );
+  }, [activeEmpId, payType, computedPeriodLabel, payrolls]);
+
   const handleSavePayroll = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEmpId) {
       showToast("Pilih pekerja terlebih dahulu.", "error");
       return;
     }
+    if (!computedPeriodLabel) {
+      showToast("Pilih periode penggajian terlebih dahulu.", "error");
+      return;
+    }
+    if (isDuplicatePayrollPeriod) {
+      showToast(
+        `${payType} untuk pekerja ini pada periode ${computedPeriodLabel} sudah pernah dicatat.`,
+        "error",
+      );
+      return;
+    }
     if (Number(gross) <= 0) {
       showToast("Nominal bruto harus lebih dari 0.", "error");
       return;
     }
-    if (Number(kasbon) > Number(gross)) {
+    const effectiveKasbon = isKasbonType ? 0 : Number(kasbon) || 0;
+    if (effectiveKasbon > Number(gross)) {
       showToast("Potongan kasbon tidak boleh melebihi bruto.", "error");
       return;
     }
@@ -224,8 +330,8 @@ export default function HrPage() {
         payment_date: paymentDate || getTodayWib(),
         payment_type: payType,
         gross_amount: toDecimalString(Number(gross) || 0),
-        kasbon_deduction: toDecimalString(Number(kasbon) || 0),
-        period_label: periodLabel.trim() || null,
+        kasbon_deduction: toDecimalString(effectiveKasbon),
+        period_label: computedPeriodLabel,
         notes: notes.trim() || null,
       });
       setNotes("");
@@ -462,16 +568,31 @@ export default function HrPage() {
                     {employees.map((u) => (
                       <option key={u.user_id} value={String(u.user_id)}>
                         {u.full_name} ({u.role_name})
+                        {u.status === "Nonaktif" ? " — Nonaktif" : ""}
                       </option>
                     ))}
                   </select>
                 </FormField>
 
+                {selectedEmployee?.status === "Nonaktif" && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                    Perhatian: <strong>{selectedEmployee.full_name}</strong> berstatus{" "}
+                    <strong>Nonaktif</strong>. Pastikan pencatatan ini memang untuk pembayaran
+                    terakhir yang belum diselesaikan.
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <FormField label="Jenis Pembayaran" required>
                     <select
                       value={payType}
-                      onChange={(e) => setPayType(e.target.value as PayrollType)}
+                      onChange={(e) => {
+                        const nextType = e.target.value as PayrollType;
+                        setPayType(nextType);
+                        if (nextType === "Kasbon") {
+                          setKasbon("0");
+                        }
+                      }}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     >
                       <option value="Gaji Bulanan">Gaji Bulanan</option>
@@ -484,7 +605,14 @@ export default function HrPage() {
                     <input
                       type="date"
                       value={paymentDate}
-                      onChange={(e) => setPaymentDate(e.target.value)}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        setPaymentDate(nextDate);
+                        if (!periodTouched && /^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+                          setPeriodMonth(nextDate.slice(0, 7));
+                          setPeriodWeek(getWeekOfMonthFromDate(nextDate));
+                        }
+                      }}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                       required
                     />
@@ -501,26 +629,74 @@ export default function HrPage() {
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
                     />
                   </FormField>
-                  <FormField label="Potongan Kasbon">
+                  <FormField
+                    label="Potongan Kasbon"
+                    hint={isKasbonType ? "Otomatis Rp 0 untuk pencairan kasbon" : undefined}
+                  >
                     <input
                       type="number"
                       min={0}
-                      value={kasbon}
+                      value={isKasbonType ? "0" : kasbon}
+                      disabled={isKasbonType}
                       onChange={(e) => setKasbon(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </FormField>
                 </div>
 
-                <FormField label="Label Periode">
-                  <input
-                    type="text"
-                    value={periodLabel}
-                    onChange={(e) => setPeriodLabel(e.target.value)}
-                    placeholder="Contoh: Nov 2026"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
+                <FormField
+                  label="Periode Penggajian"
+                  required
+                  hint={
+                    computedPeriodLabel
+                      ? `Tersimpan sebagai: ${computedPeriodLabel}`
+                      : "Pilih bulan periode kerja yang dibayarkan"
+                  }
+                >
+                  <div
+                    className={
+                      payType === "Upah Mingguan"
+                        ? "grid grid-cols-1 gap-2 sm:grid-cols-2"
+                        : undefined
+                    }
+                  >
+                    <input
+                      type="month"
+                      value={periodMonth}
+                      onChange={(e) => {
+                        setPeriodTouched(true);
+                        setPeriodMonth(e.target.value);
+                      }}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      required
+                    />
+                    {payType === "Upah Mingguan" && (
+                      <select
+                        value={periodWeek}
+                        onChange={(e) => {
+                          setPeriodTouched(true);
+                          setPeriodWeek(e.target.value);
+                        }}
+                        aria-label="Pilih minggu ke berapa"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      >
+                        <option value="1">Minggu ke-1</option>
+                        <option value="2">Minggu ke-2</option>
+                        <option value="3">Minggu ke-3</option>
+                        <option value="4">Minggu ke-4</option>
+                        <option value="5">Minggu ke-5</option>
+                      </select>
+                    )}
+                  </div>
                 </FormField>
+
+                {isDuplicatePayrollPeriod && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                    {payType} untuk pekerja ini pada periode{" "}
+                    <strong>{computedPeriodLabel}</strong> sudah pernah dicatat. Pilih periode
+                    lain atau ganti jenis ke Kasbon bila memang pembayaran tambahan.
+                  </div>
+                )}
 
                 <FormField label="Catatan">
                   <input
@@ -544,6 +720,7 @@ export default function HrPage() {
                   variant="primary"
                   loading={createPayrollMutation.isPending}
                   loadingText="Menyimpan..."
+                  disabled={isDuplicatePayrollPeriod}
                   className="w-full py-2.5"
                 >
                   Simpan Penggajian
@@ -616,7 +793,7 @@ export default function HrPage() {
                       className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700"
                     >
                       <option value="ALL">Semua Periode</option>
-                      {uniquePeriods.map((per) => (
+                      {uniqueMonthPeriods.map((per) => (
                         <option key={per} value={per}>
                           {per}
                         </option>
