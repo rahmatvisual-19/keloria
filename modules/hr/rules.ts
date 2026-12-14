@@ -1,4 +1,4 @@
-import { BadRequestError, ForbiddenError } from "@/lib/errors";
+import { BadRequestError, ConflictError, ForbiddenError } from "@/lib/errors";
 import { compareMoney, subtractMoney, toDecimalString } from "@/lib/money";
 import { RoleName } from "@/lib/types/domain";
 
@@ -83,6 +83,34 @@ export function normalizePayrollType(
   if (raw === "Gaji Bulanan" || raw === "Gaji_Bulanan") return "Gaji_Bulanan";
   if (raw === "Upah Mingguan" || raw === "Upah_Mingguan") return "Upah_Mingguan";
   return "Kasbon";
+}
+
+/**
+ * Jenis pembayaran yang hanya boleh dicatat sekali per pekerja per periode.
+ * Kasbon tetap diperbolehkan lebih dari satu kali dalam bulan yang sama.
+ */
+export function isPayrollPeriodUniqueType(
+  paymentType: "Gaji_Bulanan" | "Upah_Mingguan" | "Kasbon",
+): boolean {
+  return paymentType === "Gaji_Bulanan" || paymentType === "Upah_Mingguan";
+}
+
+/**
+ * Menolak pencatatan duplikat Gaji Bulanan atau Upah Mingguan untuk pekerja & periode yang sama.
+ */
+export function assertNoDuplicatePayrollPeriod(params: {
+  exists: boolean;
+  employeeName: string;
+  paymentType: "Gaji_Bulanan" | "Upah_Mingguan" | "Kasbon";
+  periodLabel: string | null;
+}): void {
+  if (!params.exists || !isPayrollPeriodUniqueType(params.paymentType) || !params.periodLabel) {
+    return;
+  }
+  const typeLabel = params.paymentType.replaceAll("_", " ");
+  throw new ConflictError(
+    `${typeLabel} untuk ${params.employeeName} pada periode ${params.periodLabel} sudah pernah dicatat.`,
+  );
 }
 
 /**

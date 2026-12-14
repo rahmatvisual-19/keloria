@@ -6,8 +6,10 @@ import { addMoney, toDecimalString } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import { RoleName } from "@/lib/types/domain";
 import {
+  assertNoDuplicatePayrollPeriod,
   assertPayrollImmutable,
   computePayrollNet,
+  isPayrollPeriodUniqueType,
   normalizePayrollType,
   resolveEmployeeCreationPolicy,
   sanitizeEmployeeForRole,
@@ -295,19 +297,40 @@ export async function createPayrollService(
   });
   if (!employee) throw new NotFoundError("Pekerja tidak ditemukan.");
 
-  const calc = computePayrollNet(input.gross_amount, input.kasbon_deduction);
+  const paymentType = normalizePayrollType(input.payment_type);
+  const effectiveKasbon = paymentType === "Kasbon" ? 0 : input.kasbon_deduction;
+  const calc = computePayrollNet(input.gross_amount, effectiveKasbon);
+  const normalizedPeriodLabel = input.period_label?.trim() || null;
 
   const saved = await prisma.$transaction(async (tx) => {
+    if (isPayrollPeriodUniqueType(paymentType) && normalizedPeriodLabel) {
+      const existingSamePeriod = await tx.payroll.findFirst({
+        where: {
+          user_id: input.user_id,
+          payment_type: paymentType,
+          period_label: { equals: normalizedPeriodLabel, mode: "insensitive" },
+        },
+        select: { payroll_id: true },
+      });
+
+      assertNoDuplicatePayrollPeriod({
+        exists: Boolean(existingSamePeriod),
+        employeeName: employee.full_name,
+        paymentType,
+        periodLabel: normalizedPeriodLabel,
+      });
+    }
+
     const row = await tx.payroll.create({
       data: {
         user_id: input.user_id,
         recorded_by: actorUserId,
         payment_date: input.payment_date ? new Date(input.payment_date) : new Date(),
-        payment_type: normalizePayrollType(input.payment_type),
+        payment_type: paymentType,
         gross_amount: calc.gross_amount,
         kasbon_deduction: calc.kasbon_deduction,
         net_amount: calc.net_amount,
-        period_label: input.period_label ?? null,
+        period_label: normalizedPeriodLabel,
         notes: input.notes ?? null,
       },
       include: {

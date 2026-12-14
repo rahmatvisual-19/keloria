@@ -67,7 +67,9 @@ function EmployeeFormBody({
   const [username, setUsername] = useState(isEdit && initialUser ? initialUser.username : "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [phone, setPhone] = useState(isEdit && initialUser ? (initialUser.phone ?? "") : "");
+  const [phone, setPhone] = useState(
+    isEdit && initialUser ? (initialUser.phone ?? "").replace(/\D/g, "") : "",
+  );
   const [roleName, setRoleName] = useState<RoleName>(
     isEdit && initialUser ? initialUser.role_name : "Pegawai",
   );
@@ -118,6 +120,12 @@ function EmployeeFormBody({
       return;
     }
 
+    const cleanPhone = phone.trim();
+    if (cleanPhone && !/^\d+$/.test(cleanPhone)) {
+      setError("Nomor telepon hanya boleh berisi angka (0-9).");
+      return;
+    }
+
     if (mode === "create") {
       const cleanUser = username.trim().toLowerCase();
       if (cleanUser.length < 3 || !/^[a-zA-Z0-9._-]+$/.test(cleanUser)) {
@@ -136,6 +144,12 @@ function EmployeeFormBody({
 
     if (roleName === "Anak PKL" && employmentType !== "PKL") {
       setError("Untuk role Anak PKL, tipe pekerja wajib 'PKL'.");
+      return;
+    }
+
+    const effectiveStartDate = startDate || new Date().toISOString().slice(0, 10);
+    if (endDate.trim() && endDate.trim() < effectiveStartDate) {
+      setError("Tanggal selesai tidak boleh lebih awal dari tanggal mulai kerja.");
       return;
     }
 
@@ -192,10 +206,13 @@ function EmployeeFormBody({
             <FormField label="Nomor Telepon">
               <input
                 type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={30}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Contoh: 0812-3456-7890"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
+                placeholder="Contoh: 081234567890"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
               />
             </FormField>
           </div>
@@ -291,6 +308,7 @@ function EmployeeFormBody({
             <FormField label="Tanggal Selesai (Opsional)" hint="Diisi bila masa magang / kontrak terbatas">
               <input
                 type="date"
+                min={startDate || undefined}
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
