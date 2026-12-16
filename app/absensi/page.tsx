@@ -37,6 +37,11 @@ import {
   useUpdateAttendanceSettingsMutation,
 } from "@/lib/api/attendance";
 import { formatDate } from "@/lib/client/format";
+import {
+  describeGeolocationError,
+  formatDistanceLabel,
+  readBrowserLocation,
+} from "@/lib/client/geolocation";
 import { AttendanceStatus } from "@/lib/types/domain";
 import { getWibDateParts } from "@/modules/attendance/rules";
 
@@ -73,24 +78,6 @@ function formatTimeWib(value: string | null | undefined): string {
   })
     .format(date)
     .replaceAll(".", ":")} WIB`;
-}
-
-function readBrowserLocation(): Promise<{ lat: number | null; lng: number | null }> {
-  if (typeof navigator === "undefined" || !navigator.geolocation) {
-    return Promise.resolve({ lat: null, lng: null });
-  }
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        resolve({
-          lat: Number(pos.coords.latitude.toFixed(7)),
-          lng: Number(pos.coords.longitude.toFixed(7)),
-        });
-      },
-      () => resolve({ lat: null, lng: null }),
-      { enableHighAccuracy: false, timeout: 4500, maximumAge: 60000 },
-    );
-  });
 }
 
 export default function AbsensiPage() {
@@ -177,7 +164,23 @@ export default function AbsensiPage() {
         notes: notes.trim() || null,
       });
       setNotes("");
-      showToast(`Absen masuk berhasil dicatat (${saved.status}).`);
+      if (saved.location_status === "Luar_Area") {
+        showToast(
+          `Absen masuk tercatat (${saved.status}) — Luar Area Kerja`,
+          "info",
+          saved.clock_in_distance_m !== null
+            ? `Jarak dari lokasi kerja: ${formatDistanceLabel(saved.clock_in_distance_m)}.`
+            : "Koordinat absen berada di luar radius lokasi kerja.",
+        );
+      } else if (saved.location_status === "GPS_Tidak_Aktif") {
+        showToast(
+          `Absen masuk tercatat (${saved.status}) — GPS Tidak Aktif`,
+          "info",
+          describeGeolocationError(coords.errorCode),
+        );
+      } else {
+        showToast(`Absen masuk berhasil dicatat (${saved.status}).`);
+      }
     } catch (err) {
       setReadingGps(false);
       showToast(err instanceof Error ? err.message : "Gagal mencatat absen masuk.", "error");
@@ -196,11 +199,30 @@ export default function AbsensiPage() {
         notes: notes.trim() || null,
       });
       setNotes("");
-      showToast(
-        updated.is_early_leave
-          ? "Absen pulang tercatat (Pulang Cepat)."
-          : "Absen pulang berhasil dicatat.",
-      );
+      if (updated.location_status === "Luar_Area") {
+        const dist = updated.clock_out_distance_m ?? updated.clock_in_distance_m;
+        showToast(
+          updated.is_early_leave
+            ? "Absen pulang tercatat (Pulang Cepat · Luar Area Kerja)"
+            : "Absen pulang tercatat (Luar Area Kerja)",
+          "info",
+          dist !== null ? `Jarak dari lokasi kerja: ${formatDistanceLabel(dist)}.` : undefined,
+        );
+      } else if (updated.location_status === "GPS_Tidak_Aktif" && coords.errorCode) {
+        showToast(
+          updated.is_early_leave
+            ? "Absen pulang tercatat (Pulang Cepat)"
+            : "Absen pulang berhasil dicatat",
+          "info",
+          describeGeolocationError(coords.errorCode),
+        );
+      } else {
+        showToast(
+          updated.is_early_leave
+            ? "Absen pulang tercatat (Pulang Cepat)."
+            : "Absen pulang berhasil dicatat.",
+        );
+      }
     } catch (err) {
       setReadingGps(false);
       showToast(err instanceof Error ? err.message : "Gagal mencatat absen pulang.", "error");
@@ -242,7 +264,11 @@ export default function AbsensiPage() {
     try {
       const coords = await readBrowserLocation();
       if (coords.lat === null || coords.lng === null) {
-        showToast("GPS tidak tersedia atau izin lokasi ditolak.", "error");
+        showToast(
+          "Gagal membaca lokasi GPS",
+          "error",
+          describeGeolocationError(coords.errorCode) ?? "GPS tidak tersedia atau izin lokasi ditolak.",
+        );
         return;
       }
       setFormLat(String(coords.lat));
@@ -319,14 +345,28 @@ export default function AbsensiPage() {
     {
       key: "location",
       header: "Lokasi GPS",
-      render: (r) => (
-        <div className="flex items-center gap-1.5">
-          <StatusBadge status={r.location_status} />
-          {r.clock_in_distance_m !== null && (
-            <span className="text-xs text-slate-500">({r.clock_in_distance_m} m)</span>
-          )}
-        </div>
-      ),
+      render: (r) => {
+        const distance = r.clock_in_distance_m ?? r.clock_out_distance_m;
+        return (
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge status={r.location_status} />
+              {distance !== null && (
+                <span className="text-xs font-medium text-slate-600 tabular-nums">
+                  ({formatDistanceLabel(distance)})
+                </span>
+              )}
+            </div>
+            {r.location_status === "Luar_Area" && (
+              <p className="text-[11px] text-amber-800">
+                {distance !== null
+                  ? `Di luar radius kerja · jarak ${formatDistanceLabel(distance)}`
+                  : "Absen di luar area tempat kerja"}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "notes",
@@ -489,7 +529,19 @@ export default function AbsensiPage() {
                   </p>
                   <div className="mt-1.5">
                     {todayRecord ? (
-                      <StatusBadge status={todayRecord.location_status} />
+                      <div className="space-y-1">
+                        <StatusBadge status={todayRecord.location_status} />
+                        {(todayRecord.clock_in_distance_m ?? todayRecord.clock_out_distance_m) !==
+                          null && (
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            Jarak:{" "}
+                            {formatDistanceLabel(
+                              (todayRecord.clock_in_distance_m ??
+                                todayRecord.clock_out_distance_m)!,
+                            )}
+                          </p>
+                        )}
+                      </div>
                     ) : (
                       <span className="text-sm font-medium text-slate-500">-</span>
                     )}

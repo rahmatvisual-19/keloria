@@ -38,6 +38,11 @@ import { useToast } from "@/components/ui/Toast";
 import { useClockInMutation, useClockOutMutation } from "@/lib/api/attendance";
 import { useDashboardData } from "@/lib/api/dashboard";
 import { formatDate, formatRupiah } from "@/lib/client/format";
+import {
+  describeGeolocationError,
+  formatDistanceLabel,
+  readBrowserLocation,
+} from "@/lib/client/geolocation";
 import { HttpClientError } from "@/lib/client/http";
 import { ATTENDANCE_STATUS_LABEL } from "@/lib/types/domain";
 import { getWibDateParts } from "@/modules/attendance/rules";
@@ -54,23 +59,6 @@ function formatTimeWib(value: string | null | undefined): string {
   })
     .format(date)
     .replaceAll(".", ":")} WIB`;
-}
-
-function readBrowserLocation(): Promise<{ lat: number | null; lng: number | null }> {
-  if (typeof navigator === "undefined" || !navigator.geolocation) {
-    return Promise.resolve({ lat: null, lng: null });
-  }
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          lat: Number(pos.coords.latitude.toFixed(7)),
-          lng: Number(pos.coords.longitude.toFixed(7)),
-        }),
-      () => resolve({ lat: null, lng: null }),
-      { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 },
-    );
-  });
 }
 
 function extractErrorMessage(err: unknown, fallback: string): string {
@@ -143,10 +131,16 @@ export default function DashboardPage() {
         latitude: coords.lat,
         longitude: coords.lng,
       });
+      const gpsDesc =
+        row.location_status === "Luar_Area"
+          ? `Luar Area Kerja${row.clock_in_distance_m !== null ? ` (${formatDistanceLabel(row.clock_in_distance_m)})` : ""}`
+          : row.location_status === "GPS_Tidak_Aktif"
+            ? describeGeolocationError(coords.errorCode) ?? "GPS Tidak Aktif"
+            : null;
       showToast(
         `Absen masuk tercatat (${ATTENDANCE_STATUS_LABEL[row.status]})`,
-        row.status === "Terlambat" ? "info" : "success",
-        `Pukul ${formatTimeWib(row.clock_in_at)}`,
+        row.status === "Terlambat" || row.location_status !== "Di_Area" ? "info" : "success",
+        `Pukul ${formatTimeWib(row.clock_in_at)}${gpsDesc ? ` • ${gpsDesc}` : ""}`,
       );
     } catch (err) {
       showToast("Gagal absen masuk", "error", extractErrorMessage(err, "Silakan coba lagi."));
@@ -163,10 +157,17 @@ export default function DashboardPage() {
         latitude: coords.lat,
         longitude: coords.lng,
       });
+      const outDist = row.clock_out_distance_m ?? row.clock_in_distance_m;
+      const gpsDesc =
+        row.location_status === "Luar_Area"
+          ? `Luar Area Kerja${outDist !== null ? ` (${formatDistanceLabel(outDist)})` : ""}`
+          : row.location_status === "GPS_Tidak_Aktif"
+            ? describeGeolocationError(coords.errorCode) ?? "GPS Tidak Aktif"
+            : null;
       showToast(
         "Absen pulang tercatat",
-        "success",
-        `Pulang pukul ${formatTimeWib(row.clock_out_at)}`,
+        row.location_status !== "Di_Area" ? "info" : "success",
+        `Pulang pukul ${formatTimeWib(row.clock_out_at)}${gpsDesc ? ` • ${gpsDesc}` : ""}`,
       );
     } catch (err) {
       showToast("Gagal absen pulang", "error", extractErrorMessage(err, "Silakan coba lagi."));
