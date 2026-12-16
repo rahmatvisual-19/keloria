@@ -117,7 +117,7 @@ export const ATTENDANCE_STATUS_LABEL: Record<AttendanceStatus, string> = {
 
 export const ATTENDANCE_LOCATION_LABEL: Record<AttendanceLocationStatus, string> = {
   Di_Area: "Di Area Kerja",
-  Luar_Area: "Luar Area",
+  Luar_Area: "Luar Area Kerja",
   GPS_Tidak_Aktif: "GPS Tidak Aktif",
 };
 
