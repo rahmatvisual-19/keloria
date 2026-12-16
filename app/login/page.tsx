@@ -9,17 +9,6 @@ import { LoadingButton } from "@/components/ui/LoadingButton";
 import { useToast } from "@/components/ui/Toast";
 import { useLoginMutation } from "@/lib/api/auth";
 
-const SEED_DEMO_ACCOUNTS: {
-  label: string;
-  username: string;
-  password: string;
-}[] = [
-  { label: "Owner (Ibu Syahrani)", username: "owner", password: "owner123" },
-  { label: "Manager / SDM", username: "manager", password: "manager123" },
-  { label: "Pegawai Operasional", username: "pegawai", password: "pegawai123" },
-  { label: "Anak PKL", username: "pkl", password: "magangpkl123" },
-];
-
 export default function LoginPage() {
   const router = useRouter();
   const { sessionUser, isAuthLoading } = useAuthSession();
@@ -30,8 +19,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const isDevMode = process.env.NODE_ENV !== "production";
 
   useEffect(() => {
     if (!isAuthLoading && sessionUser) {
@@ -63,12 +50,6 @@ export default function LoginPage() {
     void performLogin(username, password);
   };
 
-  const quickLogin = (acc: (typeof SEED_DEMO_ACCOUNTS)[number]) => {
-    setUsername(acc.username);
-    setPassword(acc.password);
-    void performLogin(acc.username, acc.password);
-  };
-
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#f6f8f7] p-4 sm:p-6">
       <div className="grid w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:grid-cols-2">
@@ -87,20 +68,6 @@ export default function LoginPage() {
               arus kas, absensi harian, hingga penggajian dalam satu basis data terpusat.
             </p>
           </div>
-
-          {isDevMode && (
-            <div className="mt-8 rounded-xl border border-white/10 bg-white/5 p-4 text-xs text-emerald-100/80">
-              <p className="font-semibold text-white">Akun Seed Awal (Mode Development):</p>
-              <ul className="mt-1.5 space-y-0.5">
-                {SEED_DEMO_ACCOUNTS.map((a) => (
-                  <li key={a.username}>
-                    <code className="text-emerald-300">{a.username}</code> /{" "}
-                    <code className="text-emerald-200">{a.password}</code>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </div>
 
         {/* Panel Form Login Kanan */}
@@ -165,27 +132,6 @@ export default function LoginPage() {
               Masuk
             </LoadingButton>
           </form>
-
-          {isDevMode && (
-            <div className="mt-6 border-t border-slate-200 pt-5">
-              <p className="mb-2.5 text-xs font-medium text-slate-500">
-                Masuk cepat akun seed (Development):
-              </p>
-              <div className="grid grid-cols-2 gap-2">
-                {SEED_DEMO_ACCOUNTS.map((acc) => (
-                  <button
-                    key={acc.username}
-                    type="button"
-                    disabled={loginMutation.isPending}
-                    onClick={() => quickLogin(acc)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-medium text-slate-700 transition-colors hover:border-emerald-700 hover:bg-emerald-50/50 hover:text-emerald-900 disabled:opacity-50"
-                  >
-                    {acc.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
