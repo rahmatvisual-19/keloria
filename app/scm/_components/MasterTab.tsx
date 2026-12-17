@@ -21,6 +21,7 @@ import {
 } from "@/lib/api/scm";
 import { formatRupiah } from "@/lib/client/format";
 import { toDecimalString } from "@/lib/money";
+import { INDONESIAN_PHONE_MAX_DIGITS, validateIndonesianPhone } from "@/lib/phone";
 import { extractErrorMessage } from "./utils";
 
 const MATERIAL_UNIT_OPTIONS = ["kg", "gram", "liter", "ml", "pcs", "pack", "sak", "dus"];
@@ -149,7 +150,7 @@ export function MasterTab({
       setEditingSupplier(sup);
       setSupName(sup.supplier_name);
       setSupPic(sup.contact_person ?? "");
-      setSupPhone(sup.phone ?? "");
+      setSupPhone((sup.phone ?? "").replace(/\D/g, ""));
       setSupAddress(sup.address ?? "");
     } else {
       setEditingSupplier(null);
@@ -166,6 +167,11 @@ export function MasterTab({
     setSupError(null);
     if (supName.trim().length < 2) {
       setSupError("Nama supplier minimal 2 karakter.");
+      return;
+    }
+    const phoneErr = validateIndonesianPhone(supPhone, false);
+    if (phoneErr) {
+      setSupError(phoneErr);
       return;
     }
 
@@ -470,12 +476,20 @@ export function MasterTab({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </FormField>
-            <FormField label="No. Telepon">
+            <FormField
+              label="No. Telepon"
+              hint="Format Indonesia: 08xx (10–13 digit) atau 628xx (11–14 digit)."
+              error={supPhone.trim() ? (validateIndonesianPhone(supPhone, false) ?? undefined) : undefined}
+            >
               <input
                 type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={INDONESIAN_PHONE_MAX_DIGITS}
                 value={supPhone}
-                onChange={(e) => setSupPhone(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                onChange={(e) => setSupPhone(e.target.value.replace(/\D/g, ""))}
+                placeholder="Contoh: 081234567890"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
               />
             </FormField>
           </div>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalIndonesianPhoneSchema } from "@/lib/phone";
 import { paginationQuerySchema } from "@/lib/validate";
 
 export const hrIdParamSchema = z.object({
@@ -12,16 +13,7 @@ const nonNegativeMoney = z.union([
 
 const positiveMoney = nonNegativeMoney.refine((v) => Number(v) > 0, "Nominal harus lebih dari 0.");
 
-const optionalPhoneField = z
-  .string()
-  .trim()
-  .max(30, "Nomor telepon maksimal 30 digit.")
-  .refine((val) => val === "" || /^\d+$/.test(val), {
-    message: "Nomor telepon hanya boleh berisi angka (0-9).",
-  })
-  .transform((val) => (val === "" ? null : val))
-  .optional()
-  .nullable();
+const optionalPhoneField = optionalIndonesianPhoneSchema;
 
 export const listEmployeesQuerySchema = paginationQuerySchema.extend({
   employment_type: z.enum(["Tetap", "PKL"]).optional(),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalIndonesianPhoneSchema, requiredIndonesianPhoneSchema } from "@/lib/phone";
 import { paginationQuerySchema } from "@/lib/validate";
 
 export const idParamSchema = z.object({
@@ -54,16 +55,7 @@ export const listCustomersQuerySchema = paginationQuerySchema.extend({
     .optional(),
 });
 
-const optionalPhoneField = z
-  .string()
-  .trim()
-  .max(30, "Nomor telepon maksimal 30 digit.")
-  .refine((val) => val === "" || /^\d+$/.test(val), {
-    message: "Nomor telepon hanya boleh berisi angka (0-9).",
-  })
-  .transform((val) => (val === "" ? null : val))
-  .optional()
-  .nullable();
+const optionalPhoneField = optionalIndonesianPhoneSchema;
 
 export const createCustomerSchema = z.object({
   customer_name: z.string().trim().min(2, "Nama pelanggan minimal 2 karakter.").max(150),
@@ -102,12 +94,7 @@ export const createOrderSchema = z.object({
   customer_id: z.coerce.number().int().positive("Pelanggan wajib dipilih."),
   order_channel: z.enum(["Online", "PO_Besar", "PO Besar"]),
   recipient_name: z.string().trim().min(2, "Nama penerima wajib diisi.").max(150),
-  recipient_phone: z
-    .string()
-    .trim()
-    .min(6, "Nomor telepon penerima wajib diisi minimal 6 digit.")
-    .max(30, "Nomor telepon penerima maksimal 30 digit.")
-    .regex(/^\d+$/, "Nomor telepon penerima hanya boleh berisi angka (0-9)."),
+  recipient_phone: requiredIndonesianPhoneSchema,
   shipping_address: z.string().trim().min(5, "Alamat pengiriman wajib diisi.").max(500),
   shipping_cost: moneyField.default(0),
   items: z

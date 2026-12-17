@@ -1,18 +1,10 @@
 import { z } from "zod";
+import { optionalIndonesianPhoneSchema } from "@/lib/phone";
 import { paginationQuerySchema } from "@/lib/validate";
 
 const DATE_YYYYMMDD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-const optionalPhoneField = z
-  .string()
-  .trim()
-  .max(30, "Nomor telepon maksimal 30 digit.")
-  .refine((val) => val === "" || /^\d+$/.test(val), {
-    message: "Nomor telepon hanya boleh berisi angka (0-9).",
-  })
-  .transform((val) => (val === "" ? null : val))
-  .optional()
-  .nullable();
+const optionalPhoneField = optionalIndonesianPhoneSchema;
 
 export const userIdParamSchema = z.object({
   id: z.coerce.number().int().positive("ID pengguna tidak valid."),

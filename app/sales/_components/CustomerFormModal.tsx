@@ -10,6 +10,7 @@ import {
   useCreateCustomerMutation,
   useUpdateCustomerMutation,
 } from "@/lib/api/sales";
+import { INDONESIAN_PHONE_MAX_DIGITS, validateIndonesianPhone } from "@/lib/phone";
 import { CustomerType } from "@/lib/types/domain";
 import { extractErrorMessage } from "./utils";
 
@@ -43,6 +44,11 @@ function CustomerFormModalBody({
     setCustError(null);
     if (custName.trim().length < 2) {
       setCustError("Nama pelanggan minimal 2 karakter.");
+      return;
+    }
+    const phoneErr = validateIndonesianPhone(custPhone, false);
+    if (phoneErr) {
+      setCustError(phoneErr);
       return;
     }
 
@@ -98,15 +104,20 @@ function CustomerFormModalBody({
             <option value="B2C">Retail (B2C)</option>
           </select>
         </FormField>
-        <FormField label="Nomor Telepon">
+        <FormField
+          label="Nomor Telepon"
+          hint="Format Indonesia: 08xx (10–13 digit) atau 628xx (11–14 digit)."
+          error={custPhone.trim() ? (validateIndonesianPhone(custPhone, false) ?? undefined) : undefined}
+        >
           <input
             type="text"
             inputMode="numeric"
             pattern="[0-9]*"
+            maxLength={INDONESIAN_PHONE_MAX_DIGITS}
             value={custPhone}
             onChange={(e) => setCustPhone(e.target.value.replace(/\D/g, ""))}
             placeholder="Contoh: 081234567890"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
           />
         </FormField>
         <FormField label="Alamat">

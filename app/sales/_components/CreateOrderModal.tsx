@@ -16,6 +16,7 @@ import {
 import { usePrepareWhatsAppMutation, WhatsAppPreparedResult } from "@/lib/api/whatsapp";
 import { formatRupiah } from "@/lib/client/format";
 import { addMoney, calculateDp50, toDecimalString } from "@/lib/money";
+import { INDONESIAN_PHONE_MAX_DIGITS, validateIndonesianPhone } from "@/lib/phone";
 import { CustomerType, OrderChannel } from "@/lib/types/domain";
 import { SearchableOption, SearchableSelect } from "./SearchableSelect";
 import { extractErrorMessage } from "./utils";
@@ -133,6 +134,11 @@ function CreateOrderModalBody({
       setFormError("Nama pelanggan baru minimal 2 karakter.");
       return;
     }
+    const inlinePhoneErr = validateIndonesianPhone(inlineCustPhone, false);
+    if (inlinePhoneErr) {
+      setFormError(inlinePhoneErr);
+      return;
+    }
     setFormError(null);
     try {
       const created = await createCustomerMutation.mutateAsync({
@@ -164,14 +170,15 @@ function CreateOrderModalBody({
       setFormError("Silakan pilih pelanggan atau tambahkan pelanggan baru terlebih dahulu.");
       return;
     }
-    if (
-      recipientName.trim().length < 2 ||
-      recipientPhone.trim().length < 6 ||
-      shippingAddress.trim().length < 5
-    ) {
+    if (recipientName.trim().length < 2 || shippingAddress.trim().length < 5) {
       setFormError(
-        "Nama penerima (min. 2 karakter), telepon (min. 6 digit), dan alamat pengiriman (min. 5 karakter) wajib diisi.",
+        "Nama penerima (min. 2 karakter) dan alamat pengiriman (min. 5 karakter) wajib diisi.",
       );
+      return;
+    }
+    const phoneErr = validateIndonesianPhone(recipientPhone, true);
+    if (phoneErr) {
+      setFormError(phoneErr);
       return;
     }
     if (draftItems.length === 0 || draftItems.some((i) => i.product_id <= 0 || i.qty <= 0)) {
@@ -404,10 +411,11 @@ function CreateOrderModalBody({
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  maxLength={INDONESIAN_PHONE_MAX_DIGITS}
                   value={inlineCustPhone}
                   onChange={(e) => setInlineCustPhone(e.target.value.replace(/\D/g, ""))}
-                  placeholder="No. Telepon"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  placeholder="08xxxxxxxxxx (10-13 digit)"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
                 />
               </div>
               <div className="flex gap-2">
@@ -442,15 +450,25 @@ function CreateOrderModalBody({
                 required
               />
             </FormField>
-            <FormField label="Telepon Penerima" required>
+            <FormField
+              label="Telepon Penerima"
+              required
+              hint="Format Indonesia: 08xx (10–13 digit) atau 628xx (11–14 digit)."
+              error={
+                recipientPhone.trim()
+                  ? (validateIndonesianPhone(recipientPhone, true) ?? undefined)
+                  : undefined
+              }
+            >
               <input
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]*"
+                maxLength={INDONESIAN_PHONE_MAX_DIGITS}
                 value={recipientPhone}
                 onChange={(e) => setRecipientPhone(e.target.value.replace(/\D/g, ""))}
                 placeholder="Contoh: 081234567890"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 required
               />
             </FormField>
