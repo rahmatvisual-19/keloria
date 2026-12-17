@@ -5,6 +5,7 @@ import { Eye, EyeOff } from "lucide-react";
 import { FormField } from "@/components/ui/FormField";
 import { LoadingButton } from "@/components/ui/LoadingButton";
 import { Modal } from "@/components/ui/Modal";
+import { INDONESIAN_PHONE_MAX_DIGITS, validateIndonesianPhone } from "@/lib/phone";
 import { EmploymentType, PayScheme, RoleName, UserStatus } from "@/lib/types/domain";
 
 export interface EmployeeModalUser {
@@ -120,9 +121,9 @@ function EmployeeFormBody({
       return;
     }
 
-    const cleanPhone = phone.trim();
-    if (cleanPhone && !/^\d+$/.test(cleanPhone)) {
-      setError("Nomor telepon hanya boleh berisi angka (0-9).");
+    const phoneErr = validateIndonesianPhone(phone, false);
+    if (phoneErr) {
+      setError(phoneErr);
       return;
     }
 
@@ -203,12 +204,16 @@ function EmployeeFormBody({
               />
             </FormField>
 
-            <FormField label="Nomor Telepon">
+            <FormField
+              label="Nomor Telepon"
+              hint="Format Indonesia: 08xx (10–13 digit) atau 628xx (11–14 digit)."
+              error={phone.trim() ? (validateIndonesianPhone(phone, false) ?? undefined) : undefined}
+            >
               <input
                 type="text"
                 inputMode="numeric"
                 pattern="[0-9]*"
-                maxLength={30}
+                maxLength={INDONESIAN_PHONE_MAX_DIGITS}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
                 placeholder="Contoh: 081234567890"

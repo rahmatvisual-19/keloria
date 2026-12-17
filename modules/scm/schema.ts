@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalIndonesianPhoneSchema } from "@/lib/phone";
 import { paginationQuerySchema } from "@/lib/validate";
 
 export const scmIdParamSchema = z.object({
@@ -27,7 +28,7 @@ export const updateMaterialSchema = createMaterialSchema.partial().extend({
 export const createSupplierSchema = z.object({
   supplier_name: z.string().trim().min(2, "Nama supplier minimal 2 karakter.").max(150),
   contact_person: z.string().trim().max(120).optional().nullable(),
-  phone: z.string().trim().max(30).optional().nullable(),
+  phone: optionalIndonesianPhoneSchema,
   address: z.string().trim().max(500).optional().nullable(),
 });
 
